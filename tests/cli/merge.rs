@@ -432,7 +432,8 @@ mod unix {
         let mut child = waiting(&place);
         child.kill().unwrap();
         assert_eq!(child.wait().unwrap().signal(), Some(9));
-        assert_eq!(place.names().len(), 3);
+        // The file for the text can be there too, when its name was not taken away yet.
+        assert!(place.names().len() >= 3, "{:?}", place.names());
         assert_eq!(
             place.run(&["merge", "a.xml", "-o", "out.xml"]).code,
             Some(0)
