@@ -150,6 +150,104 @@ fn names_what_is_missing_also_when_quiet() {
 }
 
 #[test]
+fn a_guide_without_programmes_is_named() {
+    let place = two();
+    std::fs::write(place.path("empty.xml"), "<tv></tv>").unwrap();
+    for command in ["merge", "check", "propose"] {
+        let mut arguments = vec![command, "empty.xml", "a.xml"];
+        if command != "propose" {
+            arguments.push("--quiet");
+        }
+        let answer = place.run(&arguments);
+        assert_eq!(answer.code, Some(3), "{command}");
+        assert_eq!(
+            answer.err,
+            "guidemend: empty.xml: has no programme that can be used\n"
+        );
+    }
+}
+
+#[test]
+fn rules_that_do_nothing_are_named() {
+    let place = two();
+    std::fs::write(place.path("my.m3u"), "#EXTINF:0,One\n").unwrap();
+    for (rules, reason, code) in [
+        (
+            "[[playlist]]\nentry = 'Six'\nchannel = 'One.nl'",
+            "the playlist has no \"Six\"",
+            3,
+        ),
+        (
+            "[[prefer]]\nsource = 'a.xml'\nchannels = ['Two.nl']",
+            "a.xml has no channel Two.nl",
+            3,
+        ),
+        (
+            "[[playlist]]\nentry = 'One'\nchannel = 'Nine.nl'",
+            "no guide has a channel Nine.nl",
+            1,
+        ),
+    ] {
+        std::fs::write(place.path("fix.toml"), rules).unwrap();
+        let answer = place.run(&[
+            "merge", "a.xml", "b.xml", "-l", "my.m3u", "-r", "fix.toml", "-q",
+        ]);
+        assert_eq!(answer.code, Some(code), "{}", answer.err);
+        assert!(answer.err.contains(reason), "{}", answer.err);
+    }
+}
+
+#[test]
+fn what_has_no_end_takes_no_programme_along() {
+    for (mark, end) in [
+        ("<!--", " x -->"),
+        ("<![CDATA[", " x ]]>"),
+        ("<?", " x ?>"),
+        ("<!--", ""),
+        ("<![CDATA[", ""),
+        ("<?php", ""),
+    ] {
+        for between in [false, true] {
+            let mut lines: Vec<String> = (0..3)
+                .map(|at| format!("<programme start=\"2026122510{at}000 +0000\" channel=\"a\"><title>T{at}</title></programme>"))
+                .collect();
+            if between {
+                lines.insert(1, format!("note {mark} here"));
+            } else {
+                lines[0] = lines[0].replace("T0", &format!("T0 {mark} here"));
+            }
+            let last = lines.len() - 1;
+            lines[last] = lines[last].replace("T2", &format!("T2{end}"));
+            let place = Place::new(&[(
+                "a.xml",
+                format!("<tv>\n{}\n</tv>", lines.join("\n")).as_bytes(),
+            )]);
+            let answer = place.run(&["merge", "a.xml"]);
+            let count = answer.out.matches("<programme ").count();
+            assert_eq!(
+                count, 3,
+                "{mark} {end} {between}\n{}{}",
+                answer.out, answer.err
+            );
+        }
+    }
+}
+
+#[test]
+fn a_programme_without_a_title_is_told() {
+    let place = Place::new(&[(
+        "a.xml",
+        b"<tv><programme start='202612251000 +0000' channel='a'/></tv>",
+    )]);
+    for command in ["merge", "check"] {
+        let answer = place.run(&[command, "a.xml"]);
+        assert!(
+            (answer.out + &answer.err).contains("1 programme has no title, which XMLTV asks for")
+        );
+    }
+}
+
+#[test]
 fn characters_that_cannot_be_read_are_counted() {
     let guide = b"<?xml version='1.0' encoding='Shift_JIS'?><tv><programme start='202612251000' channel='a'><title>a\xff</title></programme></tv>";
     let place = Place::new(&[("a.xml", guide)]);

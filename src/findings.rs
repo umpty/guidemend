@@ -123,6 +123,13 @@ fn programmes(subject: &Subject, style: Style, found: &mut Table, notes: &mut Ta
                 ),
             );
         }
+        let source = &subject.guides.sources[at];
+        if source.untitled > 0 {
+            notes.row(
+                "titles",
+                format!("in {guide} {}", crate::report::untitled(source)),
+            );
+        }
         if state.gaps > 0 {
             notes.row(
                 "gaps",
@@ -172,7 +179,7 @@ fn times(subject: &Subject, style: Style, found: &mut Table, notes: &mut Table) 
         let evidence = compared.verdict.evidence();
         let channel = subject.id(compared.channel);
         let is_wrong = compared.verdict.is_wrong();
-        if !matches!(compared.verdict, Verdict::TooFew(_)) {
+        if !matches!(compared.verdict, Verdict::TooFew(_) | Verdict::Repeats(_)) {
             compared_channels += 1;
         }
         let example = format!(
@@ -208,7 +215,7 @@ fn times(subject: &Subject, style: Style, found: &mut Table, notes: &mut Table) 
         "not compared, because that takes a second guide".to_owned()
     } else {
         format!(
-            "{} of {} compared",
+            "{} of {} could be compared",
             grouped(compared_channels),
             count(all, "channel")
         )
@@ -223,6 +230,9 @@ fn describe(subject: &Subject, compared: &Compared) -> String {
     );
     match &compared.verdict {
         Verdict::Agree(_) => format!("{this} agrees with {reference}"),
+        Verdict::Repeats(_) => format!(
+            "{this} repeats itself, so it agrees with {reference} at more than one time and proves nothing"
+        ),
         Verdict::Later(seconds, _) => {
             format!(
                 "{this} is {} {reference}{}",
@@ -277,6 +287,9 @@ fn hint(subject: &Subject, compared: &Compared) -> String {
 }
 
 fn later(seconds: i64) -> String {
+    if seconds == 0 {
+        return "right".to_owned();
+    }
     let word = if seconds < 0 { "earlier" } else { "later" };
     format!("{} {word}", &write_shift(seconds)[1..])
 }
@@ -522,6 +535,7 @@ impl Subject<'_> {
         let (mut minutes_later, mut zone, mut zone_of) = (None, None, None);
         let result = match &compared.verdict {
             Verdict::Agree(_) => "agrees",
+            Verdict::Repeats(_) => "repeats",
             Verdict::Later(seconds, _) => {
                 minutes_later = Some(seconds / MINUTE);
                 "later"
@@ -619,6 +633,7 @@ mod tests {
         vec![
             Verdict::TooFew(EVIDENCE),
             Verdict::Agree(EVIDENCE),
+            Verdict::Repeats(EVIDENCE),
             Verdict::Later(HOUR, EVIDENCE),
             local(Side::This),
             local(Side::Reference),
@@ -676,6 +691,11 @@ mod tests {
             ("too few programmes at the same time", "too-few", None),
             ("b.xml agrees with a.xml", "agrees", None),
             (
+                "b.xml repeats itself, so it agrees with a.xml at more",
+                "repeats",
+                None,
+            ),
+            (
                 "b.xml is 1h later than a.xml",
                 "later",
                 Some("# shift = \"-1h\""),
@@ -724,10 +744,9 @@ mod tests {
 
     #[test]
     fn trust_makes_a_difference_certain_and_a_guess_not() {
-        for (verdict, is_certain) in verdicts()
-            .into_iter()
-            .zip([false, false, true, true, true, false, false, false, false])
-        {
+        for (verdict, is_certain) in verdicts().into_iter().zip([
+            false, false, false, true, true, true, false, false, false, false,
+        ]) {
             let (.., proposed) = told(verdict.clone(), Some(0));
             assert_eq!(
                 proposed.contains("\n[[times]]"),

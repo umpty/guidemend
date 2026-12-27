@@ -29,6 +29,26 @@ fn lock() -> MutexGuard<'static, Option<PathBuf>> {
     UNFINISHED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+const UNNAMED: &str = ".guidemend-text-";
+
+/// A file that has no name, so that nothing of it is left however the program ends.
+/// Where the system can only take the name away afterwards, a signal waits for that.
+pub fn unnamed(directory: &Path) -> io::Result<File> {
+    if cfg!(unix) {
+        let _held = lock();
+        let mut builder = tempfile::Builder::new();
+        let named = builder
+            .prefix(UNNAMED)
+            .suffix(".tmp")
+            .tempfile_in(directory)?;
+        let (file, path) = named.into_parts();
+        // The next run may have taken it for a leftover already.
+        _ = path.close();
+        return Ok(file);
+    }
+    tempfile::tempfile_in(directory)
+}
+
 enum Target {
     /// Written next to the file, and then renamed over it.
     File(NamedTempFile, PathBuf),
@@ -61,7 +81,7 @@ impl Output {
             .extension()
             .is_some_and(|end| end.eq_ignore_ascii_case("gz"));
         // A link stays a link: what it points to is replaced.
-        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let path = fs::canonicalize(path).unwrap_or_else(|_| target_of(path));
         let about = fs::metadata(&path).ok();
         if about.as_ref().is_some_and(fs::Metadata::is_dir) {
             return Err(Failure::Failed(format!("{name} is a directory")));
@@ -81,6 +101,7 @@ impl Output {
         let directory = parent.unwrap_or(Path::new(".")).to_owned();
         let prefix = prefix(&path);
         remove_leftovers(&directory, &prefix);
+        remove_leftovers(&directory, UNNAMED);
         let mut builder = tempfile::Builder::new();
         builder.prefix(&prefix).suffix(".tmp");
         #[cfg(unix)]
@@ -164,6 +185,19 @@ fn pass<W: Write, T>(
         .into_inner()
         .map_err(|error| failed(error.into_error()))?;
     Ok((inner, done))
+}
+
+/// What a link points to when that does not exist yet.
+fn target_of(path: &Path) -> PathBuf {
+    const MOST_LINKS: usize = 40;
+    let mut path = path.to_owned();
+    for _ in 0..MOST_LINKS {
+        let Ok(target) = fs::read_link(&path) else {
+            break;
+        };
+        path = path.parent().unwrap_or(Path::new("")).join(target);
+    }
+    path
 }
 
 fn prefix(path: &Path) -> String {
@@ -268,6 +302,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let inside = |name: &str| directory.path().join(name);
         fs::write(inside(".guide.xml.guidemend-abc.tmp"), "half").unwrap();
+        fs::write(inside(".guidemend-text-abc.tmp"), "half").unwrap();
         fs::write(inside(".other.xml.guidemend-abc.tmp"), "half").unwrap();
         let busy = Output::open(Some(&inside("guide.xml"))).unwrap();
         write(&inside("guide.xml"), "x").unwrap();
@@ -304,6 +339,10 @@ mod tests {
             fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o640
         );
+        fs::remove_file(&file).unwrap();
+        write(&link, "again").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "again");
         let error = write(directory.path(), "x").unwrap_err().to_string();
         assert!(error.ends_with("is a directory"));
         assert!(write(&directory.path().join("no/guide.xml"), "x").is_err());

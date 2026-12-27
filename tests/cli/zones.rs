@@ -148,3 +148,46 @@ fn a_time_that_never_was_moves_with_the_clock() {
         answer.err
     );
 }
+
+#[test]
+fn programmes_that_last_an_hour_or_none_on_the_clock_follow_each_other() {
+    let programme = |start: &str, stop: &str| {
+        format!("<programme start='20261025{start}00' stop='20261025{stop}00' channel='a'/>")
+    };
+    let inner = [
+        programme("0130", "0200"),
+        programme("0200", "0200"),
+        programme("0200", "0230"),
+        programme("0230", "0300"),
+    ]
+    .concat();
+    let place = Place::new(&[
+        ("a.xml", format!("<tv>{inner}</tv>").as_bytes()),
+        (
+            "fix.toml",
+            b"[[times]]\nsource = 'a.xml'\nzone = 'Europe/Amsterdam'\n",
+        ),
+    ]);
+    let answer = place.run(&["merge", "a.xml", "-r", "fix.toml"]);
+    let times: Vec<String> = answer
+        .out
+        .lines()
+        .filter(|line| line.contains("<programme"))
+        .map(|line| {
+            line.split('"')
+                .filter(|part| part.starts_with("2026"))
+                .map(|part| part[8..].to_owned())
+                .collect::<Vec<_>>()
+                .join(" to ")
+        })
+        .collect();
+    assert_eq!(
+        times,
+        [
+            "013000 +0200 to 020000 +0200",
+            "020000 +0200 to 020000 +0100",
+            "020000 +0100 to 023000 +0100",
+            "023000 +0100 to 030000 +0100"
+        ]
+    );
+}

@@ -64,15 +64,16 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 | Input | Defended against |
 |---|---|
 | Arguments | Parsed into types before anything is read |
-| Guides | Read as a stream. No entity is resolved and nothing outside the file is opened. Limits: 2 GB unpacked per file unless `--max-size` says otherwise, 16 MiB for one element, 64 levels of nesting, 5 million programmes, 200,000 channels |
+| Guides | Read as a stream. Of titles at most 64 MiB is kept for the comparison. No entity is resolved and nothing outside the file is opened. Limits: 2 GB unpacked per file unless `--max-size` says otherwise, 16 MiB for one element, 64 levels of nesting, 5 million programmes, 200,000 channels |
 | Playlists | The addresses are never kept. A line of more than 1 MiB is refused |
 | Rules | Unknown words, two rules about the same thing and impossible values are refused with their line |
-| Names in any of these, in the output | Characters that cannot be seen are written out, addresses are cut after the host, and values named like a password are hidden |
+| Names in any of these, in the output | Characters that cannot be seen are written out, addresses are cut after the host, and values named like a password are hidden. A rule has to hold the identifier of a channel as it is, also when that is an address with a password |
 | The output file | Written next to the old one and renamed over it when all of it is on the disk. A link stays a link, and the permissions stay |
 
 ## Choices
 
-- **A difference between two guides is only certain with titles.** Start times alone fall together by chance on every full hour, so they give a hint and no rule. The numbers (10 programmes, 8 of 10 together, half of the titles, no other difference half as good) are tested with pairs of good guides that have other programmes. A channel that only has the same name in both guides can be another feed of the same programmes, as channels that repeat a block of films all day are. There a difference needs two other channels with the same one.
+- **A difference between two guides is only certain with titles.** Start times alone fall together by chance on every full hour, so they give a hint and no rule. The numbers (10 programmes, 8 of 10 together, half of the titles, no other difference half as good) are tested with pairs of good guides that have other programmes. A channel that only has the same name in both guides can be another feed of the same programmes, as channels that repeat a block of films all day are. There a difference counts when most channels of the two guides show it.
+- **Two guides only agree when no other time fits as well.** A channel that shows most programmes twice in a row still fits by half when it is an hour off. The best other time is always looked for, and one that is clearly better, by one programme in twenty, takes away the agreement.
 - **Only a finding with a remedy gives exit code 1.** Each has a rule that settles it, so `check --rules` is silent until something new goes wrong. Holes, missing ends and entries without a guide are normal, and are only told.
 - **An entry of the playlist is certain only by the same name.** Spaces, dashes and words such as HD do not count. Numbers, `+1` and regions do, and UHD is asked about, because such a channel often has programmes of its own.
 - **Its own reader for XML.** A parser that follows the rules has to stop at the first fault, and the faults are the reason for this tool. Reading goes on at the next tag instead. The tests compare what it writes with an ordinary parser.

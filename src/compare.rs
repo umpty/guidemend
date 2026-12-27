@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::collect::Airing;
+use crate::collect::{Airing, Titles};
 use crate::time::{HOUR, MINUTE, Zone};
 
 /// How many programmes both guides have to have at the same time.
@@ -29,7 +29,10 @@ const FEWEST_WITH_OTHERS: u32 = 3;
 const MOST_COMPARED: usize = 2000;
 const MOST_VOTERS: usize = 400;
 const MOST_NEAR: usize = 400;
-const CANDIDATES: usize = 6;
+const CANDIDATES: usize = 12;
+/// One in this many programmes is the least that makes one explanation better than
+/// another one.
+const MARGIN: u64 = 20;
 const SHORTEST_PART: usize = 4;
 
 /// How many programmes agree.
@@ -51,6 +54,13 @@ impl Evidence {
     fn fits(self) -> bool {
         self.starts_fit() && self.alike * 2 >= self.together
     }
+
+    /// Whether clearly more of the programmes have the same title.
+    fn beats(self, other: Self) -> bool {
+        let part = |own: Self, by: Self| u64::from(own.alike) * u64::from(by.compared);
+        let all = u64::from(self.compared) * u64::from(other.compared);
+        part(self, other) * MARGIN >= part(other, self) * MARGIN + all
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +74,9 @@ pub enum Verdict {
     /// The guides have too little in common to say anything.
     TooFew(Evidence),
     Agree(Evidence),
+    /// Agrees, and would do so as well at another time, because the channel shows the
+    /// same programmes again and again.
+    Repeats(Evidence),
     /// This guide is later than the reference by so many seconds.
     Later(i64, Evidence),
     /// The clock of this zone was written without saying so, or as if it were UTC.
@@ -94,7 +107,11 @@ impl Verdict {
         match self {
             Self::Differ(_) | Self::Unclear(_) | Self::Perhaps(..) => true,
             Self::TooFew(few) => few.compared >= FEWEST_WITH_OTHERS && few.alike * 2 < few.compared,
-            Self::Agree(_) | Self::Later(..) | Self::Local { .. } | Self::Mixed(..) => false,
+            Self::Agree(_)
+            | Self::Repeats(_)
+            | Self::Later(..)
+            | Self::Local { .. }
+            | Self::Mixed(..) => false,
         }
     }
 
@@ -114,21 +131,27 @@ impl Verdict {
         }
     }
 
-    /// Whether it explains more of the programmes than another one, or as much as one
-    /// that is not that both guides are right.
-    pub fn is_better_than(&self, other: &Self) -> bool {
+    /// Whether this explanation, which other channels prove, may take the place of what
+    /// was found here. When `is_common`, most channels of the two guides prove it, and
+    /// it only has to do as well. Otherwise most of them are right, and it has to do
+    /// better on enough programmes, unless this channel already points that way.
+    pub fn replaces(&self, other: &Self, is_common: bool) -> bool {
         let (own, others) = (self.evidence(), other.evidence());
-        let (own, others) = (
-            u64::from(own.alike) * u64::from(others.compared),
-            u64::from(others.alike) * u64::from(own.compared),
-        );
-        own > others || own == others && !matches!(other, Self::Agree(_))
+        let at_least = u64::from(own.alike) * u64::from(others.compared)
+            >= u64::from(others.alike) * u64::from(own.compared);
+        match other {
+            Self::Agree(_) => own.beats(others),
+            Self::Perhaps(..) | Self::Later(..) | Self::Local { .. } | Self::Mixed(..) => at_least,
+            _ if is_common => at_least,
+            _ => own.compared >= FEWEST && own.beats(others),
+        }
     }
 
     pub fn evidence(&self) -> Evidence {
         match self {
             Self::TooFew(evidence)
             | Self::Agree(evidence)
+            | Self::Repeats(evidence)
             | Self::Later(_, evidence)
             | Self::Local { evidence, .. }
             | Self::Mixed(_, evidence)
@@ -151,7 +174,7 @@ struct Show {
 pub fn compare(
     this: &[Airing],
     reference: &[Airing],
-    titles: &[String],
+    titles: &Titles,
     zones: &[Zone],
     sides: &[Side],
 ) -> Verdict {
@@ -162,9 +185,19 @@ pub fn compare(
     };
     let written = comparison(this, reference);
     let now = written.at(0);
-    if now.fits() {
-        return Verdict::Agree(now);
-    }
+    let candidates = written.candidates();
+    let mut found: Vec<(i64, Evidence)> = candidates
+        .iter()
+        .filter(|shift| **shift != 0)
+        .map(|shift| (*shift, written.at(*shift)))
+        .collect();
+    found.sort_by_key(|(_, evidence)| std::cmp::Reverse(evidence.alike));
+    // As much as ten programmes say about each: a few at the edge say nothing.
+    let rivals: Vec<(i64, Evidence)> = found
+        .iter()
+        .filter(|(_, evidence)| evidence.fits())
+        .copied()
+        .collect();
     for zone in zones {
         for side in sides {
             let own = if *side == Side::This { this } else { reference };
@@ -181,7 +214,14 @@ pub fn compare(
                 Side::Reference => comparison(this, &read),
             };
             let evidence = moved.at(0);
-            if evidence.fits() && moved.is_only(0, evidence) {
+            let is_proven = if now.fits() {
+                // Right on one side of the change of the clock, and wrong on the other.
+                let beats_all = rivals.iter().all(|(_, rival)| evidence.beats(*rival));
+                evidence.beats(now) && beats_all
+            } else {
+                moved.is_only(0, evidence)
+            };
+            if evidence.fits() && is_proven {
                 return Verdict::Local {
                     side: *side,
                     zone: zone.name.clone(),
@@ -190,18 +230,28 @@ pub fn compare(
             }
         }
     }
-    let candidates = written.candidates();
-    let mut found: Vec<(i64, Evidence)> = candidates
-        .iter()
-        .map(|shift| (*shift, written.at(*shift)))
-        .collect();
-    found.sort_by_key(|(_, evidence)| std::cmp::Reverse(evidence.alike));
+    if now.fits() {
+        let by_part = |one: &&(i64, Evidence), other: &&(i64, Evidence)| {
+            let part = |own: Evidence, by: Evidence| u64::from(own.alike) * u64::from(by.compared);
+            part(one.1, other.1).cmp(&part(other.1, one.1))
+        };
+        let changes = [-HOUR, HOUR].into_iter().find_map(|shift| {
+            let ((right, moved), all) = written.right_until(shift)?;
+            all.beats(now)
+                .then(|| Verdict::Mixed([(0, right), (-shift, moved)], all))
+        });
+        return match rivals.iter().max_by(by_part) {
+            None if let Some(mixed) = changes => mixed,
+            Some((shift, best)) if best.beats(now) => Verdict::Perhaps(-shift, *best),
+            Some((_, best)) if !now.beats(*best) => Verdict::Repeats(now),
+            _ => Verdict::Agree(now),
+        };
+    }
     if let Some(mixed) = mixed(&found) {
         return mixed;
     }
     if let Some((shift, evidence)) = found.first().copied()
         && evidence.fits()
-        && shift != 0
     {
         return if shift % CLOCK_STEP == 0 && written.is_only(shift, evidence) {
             Verdict::Later(-shift, evidence)
@@ -226,7 +276,7 @@ pub fn compare(
 pub fn confirm(
     this: &[Airing],
     reference: &[Airing],
-    titles: &[String],
+    titles: &Titles,
     zones: &[Zone],
     proven: &Verdict,
 ) -> Option<Verdict> {
@@ -306,7 +356,7 @@ fn shows(airings: &[Airing]) -> Vec<Show> {
 struct Comparison<'a> {
     this: Vec<Show>,
     reference: Vec<Show>,
-    titles: &'a [String],
+    titles: &'a Titles,
 }
 
 impl Comparison<'_> {
@@ -332,6 +382,46 @@ impl Comparison<'_> {
         evidence
     }
 
+    /// How many programmes are right and how many are moved by `shift`, when nearly all
+    /// of the first come before nearly all of the others, or after them.
+    fn right_until(&self, shift: i64) -> Option<((u32, u32), Evidence)> {
+        const LEAST: u32 = 4;
+        let (first, last) = (self.reference.first()?.start, self.reference.last()?.start);
+        let shows = self
+            .this
+            .iter()
+            .filter(|show| (first..=last).contains(&show.start));
+        let fits = |show: &Show, shift: i64| {
+            let mut near = self.near(show.start + shift, TOLERANCE);
+            u32::from(near.any(|other| self.are_alike(show, other)))
+        };
+        let fits: Vec<(u32, u32)> = shows
+            .take(MOST_COMPARED)
+            .map(|show| (fits(show, 0), fits(show, shift)))
+            .collect();
+        let compared = u32::try_from(fits.len()).ok()?;
+        let all_right: u32 = fits.iter().map(|(right, _)| right).sum();
+        let all_moved: u32 = fits.iter().map(|(_, moved)| moved).sum();
+        let (mut right, mut moved) = (0, 0);
+        let mut best = (0, 0);
+        for (is_right, is_moved) in fits {
+            right += is_right;
+            moved += is_moved;
+            for (right, moved) in [(right, all_moved - moved), (all_right - right, moved)] {
+                if right + moved > best.0 + best.1 && right.min(moved) >= LEAST {
+                    best = (right, moved);
+                }
+            }
+        }
+        let alike = best.0 + best.1;
+        let all = Evidence {
+            compared,
+            together: alike,
+            alike,
+        };
+        (compared >= FEWEST && alike * 100 >= compared * 95).then_some((best, all))
+    }
+
     fn near(&self, time: i64, distance: i64) -> impl Iterator<Item = &Show> {
         let from = self
             .reference
@@ -346,13 +436,16 @@ impl Comparison<'_> {
             if one == 0 || other == 0 {
                 return false;
             }
-            let (one, other) = (&self.titles[one as usize], &self.titles[other as usize]);
+            if one == other {
+                return true;
+            }
+            let (one, other) = (self.titles.get(one), self.titles.get(other));
             let (short, long) = if one.len() < other.len() {
                 (one, other)
             } else {
                 (other, one)
             };
-            one == other || short.chars().count() >= SHORTEST_PART && long.contains(short.as_str())
+            short.chars().nth(SHORTEST_PART - 1).is_some() && long.contains(short)
         };
         one.titles
             .iter()
@@ -444,9 +537,11 @@ mod tests {
             .collect()
     }
 
-    fn titles() -> Vec<String> {
-        let mut titles = vec![String::new()];
-        titles.extend((1..500).map(|at| format!("title{at}x")));
+    fn titles() -> Titles {
+        let mut titles = Titles::default();
+        for at in 1..500 {
+            titles.add(&format!("title{at}x"));
+        }
         titles
     }
 
@@ -537,6 +632,74 @@ mod tests {
             found,
             Verdict::Later(7200, _) | Verdict::Agree(_) | Verdict::Perhaps(..)
         ));
+    }
+
+    #[test]
+    fn a_channel_that_mostly_fits_an_hour_off_does_not_agree() {
+        // Most titles come twice in a row, half an hour each.
+        let double = |every: u32| {
+            channel(SUMMER, &[30], 150, move |at| {
+                if at / 4 % every == 0 {
+                    at + 1
+                } else {
+                    at / 4 % 40 + 200
+                }
+            })
+        };
+        for every in [2, 3, 5, 9] {
+            let one = double(every);
+            for (shift, zones) in [
+                (HOUR, &[][..]),
+                (-HOUR, &[]),
+                (30 * MINUTE, &["Europe/Paris"]),
+            ] {
+                let found = verdict(&moved(&one, shift), &one, zones);
+                assert!(
+                    !matches!(found, Verdict::Agree(_)),
+                    "{every} {shift} {found:?}"
+                );
+            }
+            let found = verdict(&one, &one, &["Europe/Paris"]);
+            assert!(matches!(found, Verdict::Agree(_)), "{every} {found:?}");
+        }
+        let same = channel(SUMMER, &[60], 80, |_| 1);
+        for other in [moved(&same, HOUR), same.clone()] {
+            let found = verdict(&other, &same, &["Europe/Paris"]);
+            assert!(matches!(found, Verdict::Repeats(_)), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_guide_that_is_only_wrong_in_summer_does_not_agree() {
+        let good = channel(SUMMER + 12 * HOUR, &LENGTHS, 150, |at| at + 1);
+        let local: Vec<Airing> = good
+            .iter()
+            .map(|airing| {
+                let is_summer = airing.start < SUMMER + DAY + HOUR;
+                let clock = airing.start + if is_summer { HOUR } else { 0 };
+                Airing {
+                    start: clock,
+                    offset: None,
+                    ..*airing
+                }
+            })
+            .collect();
+        let found = verdict(&local, &good, &["Europe/London"]);
+        assert!(
+            matches!(
+                found,
+                Verdict::Local {
+                    side: Side::This,
+                    ..
+                }
+            ),
+            "{found:?}"
+        );
+        let found = verdict(&local, &good, &[]);
+        assert!(
+            matches!(found, Verdict::Mixed([(0, _), (HOUR, _)], _)),
+            "{found:?}"
+        );
     }
 
     #[test]

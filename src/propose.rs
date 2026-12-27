@@ -223,6 +223,23 @@ impl Writer<'_> {
         }
     }
 
+    fn doubt(&self, compared: &Compared, seconds: i64) -> Fix {
+        let name = |guide: usize| shown(&self.names[guide]);
+        Fix {
+            guide: compared.guide,
+            is_unsure: true,
+            zone: None,
+            ignores_offsets: false,
+            shift: -seconds,
+            reason: format!(
+                "{} differs perhaps from {} by {}, but nothing proves it",
+                name(compared.guide),
+                name(compared.reference),
+                write_shift(seconds)
+            ),
+        }
+    }
+
     fn fix(&self, compared: &Compared) -> Option<Fix> {
         let (this, reference) = (
             shown(&self.names[compared.guide]),
@@ -292,17 +309,7 @@ impl Writer<'_> {
                     reason,
                 })
             }
-            Verdict::Perhaps(seconds, _) => Some(Fix {
-                guide: compared.guide,
-                is_unsure: true,
-                zone: None,
-                ignores_offsets: false,
-                shift: -seconds,
-                reason: format!(
-                    "{this} differs perhaps from {reference} by {}, but the titles do not prove it",
-                    write_shift(*seconds)
-                ),
-            }),
+            Verdict::Perhaps(seconds, _) => Some(self.doubt(compared, *seconds)),
             Verdict::Mixed([(one, _), (two, _)], _) => {
                 let blamed = self.blamed(compared);
                 let guide = shown(&self.names[blamed.guide]);
@@ -320,9 +327,11 @@ impl Writer<'_> {
                     ),
                 })
             }
-            Verdict::Agree(_) | Verdict::TooFew(_) | Verdict::Unclear(_) | Verdict::Differ(_) => {
-                None
-            }
+            Verdict::Repeats(_)
+            | Verdict::Agree(_)
+            | Verdict::TooFew(_)
+            | Verdict::Unclear(_)
+            | Verdict::Differ(_) => None,
         }
     }
 

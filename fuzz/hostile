@@ -29,5 +29,9 @@ try comment "$head<!-- " 'x '
 try comments '<tv>' '<!--x-->'
 try doctype '<!DOCTYPE tv [' '<!ENTITY a "&a;&a;">'
 try nothing '' '<a>'
+ulimit -v 2000000
+python3 fuzz/titles | timeout 300 "$program" check - --max-size 4G > /dev/null || code=$?
+echo "titles    check  exit ${code:-0}"
+[[ ${code:-0} -eq 0 ]] || status=1
 rm -f hostile.log
 exit "$status"

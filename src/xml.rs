@@ -92,10 +92,19 @@ impl<R: Read> Tokens<R> {
                 self.length = length;
                 break shape;
             }
+            let hides = hides_programmes(rest);
             if rest.len() > MOST_TOKEN {
+                if let Some(length) = hides {
+                    self.length = length;
+                    break Shape::Broken;
+                }
                 return Err(Stop::TooLong);
             }
             if !self.fill()? {
+                if let Some(length) = hides {
+                    self.length = length;
+                    break Shape::Broken;
+                }
                 self.length = self.buffer.len() - self.at;
                 match self.buffer.as_bytes().get(self.at) {
                     None => return Ok(None),
@@ -139,23 +148,100 @@ fn shape(rest: &[u8]) -> Option<(Shape, usize)> {
     if *rest.first()? != b'<' {
         return memchr(b'<', rest).map(|length| (Shape::Text, length));
     }
-    let until = |shape, open: &[u8], close: &[u8]| {
-        let end = memmem::find(&rest[open.len()..], close)?;
-        Some((shape, open.len() + end + close.len()))
-    };
     let could_be = |open: &[u8]| rest.len() < open.len() && open.starts_with(rest);
     match *rest.get(1)? {
-        b'!' if rest.starts_with(b"<!--") => until(Shape::Comment, b"<!--", b"-->"),
-        b'!' if rest.starts_with(b"<![CDATA[") => until(Shape::CData, b"<![CDATA[", b"]]>"),
+        b'!' if rest.starts_with(b"<!--") => comment(rest),
+        b'!' if rest.starts_with(b"<![CDATA[") => section(rest),
         b'!' if rest.starts_with(b"<!DOCTYPE") => {
             doctype(rest).map(|length| (Shape::Doctype, length))
         }
         b'!' if could_be(b"<!--") || could_be(b"<![CDATA[") || could_be(b"<!DOCTYPE") => None,
-        b'?' => until(Shape::Instruction, b"<?", b"?>"),
+        b'?' => instruction(rest),
         b'/' => tag(rest, Shape::End),
         first if starts_name(first) => tag(rest, Shape::Tag),
         _ => Some((Shape::Broken, 1)),
     }
+}
+
+const COMMENT: &[u8] = b"<!--";
+const SECTION: &[u8] = b"<![CDATA[";
+
+/// The end of a comment. One that another comment starts in, or that closes a
+/// programme which it did not open, was never ended itself: only its `<!--` is wrong,
+/// and what follows is read as if that was not there.
+fn comment(rest: &[u8]) -> Option<(Shape, usize)> {
+    let next = memmem::find(&rest[COMMENT.len()..], COMMENT).map(|at| at + COMMENT.len());
+    let own = &rest[COMMENT.len()..next.unwrap_or(rest.len())];
+    let end = memmem::find(own, b"-->");
+    let inside = &own[..end.unwrap_or(own.len())];
+    let is_open = match end {
+        Some(_) => leaves_open(inside),
+        None => next.is_some(),
+    };
+    if is_open || closes_first(inside) {
+        return Some((Shape::Broken, COMMENT.len()));
+    }
+    end.map(|end| (Shape::Comment, COMMENT.len() + end + 3))
+}
+
+/// Whether a programme or channel is closed in it that it did not open.
+fn closes_first(inside: &[u8]) -> bool {
+    ["programme", "channel"].iter().any(|name| {
+        let open = memmem::find(inside, format!("<{name} ").as_bytes());
+        let close = memmem::find(inside, format!("</{name}").as_bytes());
+        close.is_some_and(|close| open.is_none_or(|open| close < open))
+    })
+}
+
+/// Whether the last programme or channel that it opens goes on after it.
+fn leaves_open(inside: &[u8]) -> bool {
+    ["programme", "channel"].iter().any(|name| {
+        let last = memmem::rfind(inside, format!("<{name} ").as_bytes());
+        last.map(|at| &inside[at..]).is_some_and(|last| {
+            let tag = memchr(b'>', last).map(|end| &last[..end]);
+            let is_closed = memmem::find(last, format!("</{name}").as_bytes()).is_some();
+            !is_closed && !tag.is_some_and(|tag| tag.ends_with(b"/"))
+        })
+    })
+}
+
+/// The end of a CDATA section. No title holds the tags of a programme.
+fn section(rest: &[u8]) -> Option<(Shape, usize)> {
+    let own = &rest[SECTION.len()..];
+    let end = memmem::find(own, b"]]>");
+    let inside = &own[..end.unwrap_or(own.len())];
+    let marks: [&[u8]; 3] = [b"</programme", b"<programme ", SECTION];
+    if marks
+        .iter()
+        .any(|mark| memmem::find(inside, mark).is_some())
+    {
+        return Some((Shape::Broken, SECTION.len()));
+    }
+    end.map(|end| (Shape::CData, SECTION.len() + end + 3))
+}
+
+/// The end of an instruction, which starts with a name and holds no tags.
+fn instruction(rest: &[u8]) -> Option<(Shape, usize)> {
+    let broken = Some((Shape::Broken, 2));
+    if !starts_name(*rest.get(2)?) {
+        return broken;
+    }
+    let mut at = 2;
+    loop {
+        at += memchr2(b'<', b'?', &rest[at..])?;
+        match (rest[at], rest.get(at + 1)?) {
+            (b'<', _) => return broken,
+            (_, b'>') => return Some((Shape::Instruction, at + 2)),
+            _ => at += 1,
+        }
+    }
+}
+
+/// The length of the mark that starts a comment, when no end was found for it and
+/// there are programmes behind it.
+fn hides_programmes(rest: &[u8]) -> Option<usize> {
+    let hides = rest.starts_with(COMMENT) && memmem::find(rest, b"<programme ").is_some();
+    hides.then_some(COMMENT.len())
 }
 
 /// A `<` before the end of a tag is not allowed in XML, so there the tag is broken
@@ -586,6 +672,33 @@ mod tests {
             "<!DOCTYPE x [",
         ] {
             assert_eq!(all(cut), ["Unfinished"], "{cut}");
+        }
+    }
+
+    #[test]
+    fn what_has_no_end_hides_no_programme() {
+        let end = "</a></programme><programme b=\"\"><c>";
+        for (source, starts) in [
+            (format!("<a>see <!-- here{end}<!-- x -->"), 3),
+            (format!("<a>see <!-- here{end}--> y"), 3),
+            (format!("<a>see <!-- here{end}"), 3),
+            (format!("<a>see <![CDATA[ here{end}<![CDATA[x]]>"), 3),
+            (format!("<a>see <![CDATA[ here{end}]]>"), 3),
+            (format!("<a>see <![CDATA[ here{end}"), 3),
+            (format!("<a>see <? here{end}<?x?>"), 3),
+            (format!("<a>see <?here{end}<?x?>"), 3),
+            (
+                "<a><!-- <programme b=\"\"></programme> --><![CDATA[<b>]]><?x y?z?></a>".to_owned(),
+                1,
+            ),
+        ] {
+            let found = all(&source);
+            let tags = found
+                .iter()
+                .filter(|token| token.starts_with("Start"))
+                .count();
+            assert_eq!(tags, starts, "{source}\n{found:?}");
+            assert!(!found.contains(&"Unfinished".to_owned()));
         }
     }
 

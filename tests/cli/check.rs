@@ -72,7 +72,7 @@ names      Two.fr in local.xml is two
            \"Zwei\" has the tvg-id TWO.fr, which is Two.fr in other capitals
 
 times   2 channels in local.xml state no zone, which means UTC: One.fr, Two.fr
-        2 of 3 channels compared
+        2 of 3 channels could be compared
 names   \"One +1\" is perhaps One.fr, 1h later
 my.m3u  0 of 4 entries have a guide
         no guide for \"Radio\"
@@ -354,8 +354,14 @@ fn clean_guides_give_nothing_and_exit_0() {
 fn rules_hold_no_password_and_no_forged_line() {
     let forged = "x\"\n[[times]]\nsource = \"b.xml\"\nshift = \"5h\"\n# \u{202e}";
     let escaped = forged.replace('"', "&quot;").replace('\n', "&#10;");
-    let one = named(&[("a", "Name")], "");
-    let two = named(&[(&escaped, "NAME HD")], "");
+    let one = named(
+        &[("a", "Name")],
+        &evening("a", "x", |at| clock(at, " +0000")),
+    );
+    let two = named(
+        &[(&escaped, "NAME HD")],
+        &evening(&escaped, "x", |at| clock(at, " +0000")),
+    );
     let secret = "xmltv.php?username=me&password=hush";
     let place = Place::new(&[
         ("a.xml", one.as_bytes()),
@@ -385,4 +391,46 @@ fn rules_hold_no_password_and_no_forged_line() {
         }
         assert_eq!(place.run(&["propose", "a.xml", secret]).code, Some(2));
     }
+}
+
+#[test]
+fn one_round_of_rules_settles_other_names_and_the_playlist() {
+    let programmes = |id: &str, title: &str| evening(id, title, |at| clock(at, " +0000"));
+    let one = named(
+        &[("Ch1.nl", "Channel 1"), ("Ch2.nl", "Channel 2")],
+        &(programmes("Ch1.nl", "a") + &programmes("Ch2.nl", "b")),
+    );
+    let two = named(
+        &[("c1", "Channel 1"), ("c2", "Channel 2")],
+        &(programmes("c1", "a") + &programmes("c2", "b")),
+    );
+    let list = "#EXTINF:0,CHANNEL 1 FHD\n#EXTINF:0,Channel 2 +1\n#EXTINF:0,Channel 2\n";
+    let place = Place::new(&[
+        ("1.xml", one.as_bytes()),
+        ("2.xml", two.as_bytes()),
+        ("my.m3u", list.as_bytes()),
+    ]);
+    let run = |command: &str, more: &[&str]| {
+        let mut all = vec![command, "1.xml", "2.xml", "-l", "my.m3u"];
+        all.extend(more);
+        place.run(&all)
+    };
+    let rules = run("propose", &[]).out;
+    assert!(
+        rules.contains("\n[[playlist]]\nentry = \"CHANNEL 1 FHD\"\nchannel = \"Ch1.nl\"\n"),
+        "{rules}"
+    );
+    assert!(
+        rules.contains("# \"Channel 2 +1\" is perhaps Ch2.nl, 1h later:\n"),
+        "{rules}"
+    );
+    std::fs::write(place.path("fix.toml"), &rules).unwrap();
+    let again = run("check", &["-r", "fix.toml", "-q"]);
+    assert_eq!((again.code, again.out.as_str()), (Some(0), ""));
+    let merged = run("merge", &["-r", "fix.toml", "-o", "out.xml"]);
+    assert!(
+        merged.err.contains("2 of 3 entries have a guide"),
+        "{}",
+        merged.err
+    );
 }
