@@ -117,6 +117,8 @@ pub struct Faults {
     pub unreadable: u64,
     /// The file defines entities of its own, which are not resolved.
     pub has_entities: bool,
+    /// Programmes that stand in a comment, which hides them.
+    pub hidden: u64,
     /// Channels and programmes that were not complete and were left out.
     pub incomplete: Places,
     /// The line where the file breaks off, and why.
@@ -226,6 +228,9 @@ pub fn read(file: &str, source: impl Read, sink: &mut dyn Sink) -> Result<Faults
 
 impl Reader<'_> {
     fn take(&mut self, line: u64, token: Token) -> Result<(), Failure> {
+        if let Token::Comment(text) = token {
+            self.faults.hidden += text.matches("<programme ").count() as u64;
+        }
         if let State::Within(element) = &mut self.state {
             match element.take(token, &mut self.faults.repairs) {
                 Step::Inside => return Ok(()),

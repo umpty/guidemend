@@ -74,6 +74,7 @@ With --rules the guides are checked as merge would read them.
                        channel, is, sure
   playlist             for each entry: entry, tvg_id, result (linked, sure, perhaps
                        or none), channels, why, minutes_later, player_minutes
+  notes                what is good to know about a guide, in words
   repairs, missing     what merge repairs and what cannot be used, in words";
 
 const PROPOSE_HELP: &str = "\
@@ -128,6 +129,7 @@ The rules file is TOML. Every part of it can be left out:
                        twice, unlisted is not in the playlist
   stops_added, overlaps_trimmed  by the rules
   without_guide        entries of the playlist for which there is none
+  notes                what is good to know about a guide, in words
   repairs, missing     what was repaired and what could not be used, in words";
 
 /// Merges TV guides in XMLTV format and repairs their times and channel names
@@ -512,6 +514,7 @@ struct Merged<'a> {
     #[serde(flatten)]
     summary: &'a Summary,
     without_guide: Vec<String>,
+    notes: Vec<String>,
     repairs: Vec<String>,
     missing: Vec<String>,
 }
@@ -603,6 +606,11 @@ fn report_merge(
                 .iter()
                 .map(|name| text::show(name))
                 .collect(),
+            notes: guides
+                .sources
+                .iter()
+                .flat_map(report::with_guide(report::remarks))
+                .collect(),
             repairs,
             missing: missing.clone(),
         };
@@ -622,8 +630,10 @@ fn report_merge(
         for taken in &summary.guides {
             table.row(&taken.guide, words_of(taken));
         }
-        for source in guides.sources.iter().filter(|source| source.untitled > 0) {
-            table.row(&report::guide(source), report::untitled(source));
+        for source in &guides.sources {
+            for remark in report::remarks(source) {
+                table.row(&report::guide(source), remark);
+            }
         }
         if let (Some(path), Some(list)) = (&reading.list, &given.playlist) {
             let name = shown(&path.to_string_lossy());

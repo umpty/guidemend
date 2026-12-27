@@ -27,6 +27,11 @@ impl Proposal {
         for comment in &self.comments {
             _ = writeln!(out, "# {comment}");
         }
+        if self.lines.iter().any(|line| holds_secret(line)) {
+            out.push_str(
+                "# This holds an address or a password. Think of that before you share the file.\n",
+            );
+        }
         let mark = if self.is_sure { "" } else { "# " };
         for line in &self.lines {
             _ = writeln!(out, "{mark}{line}");
@@ -206,8 +211,9 @@ impl Writer<'_> {
     /// one does, and otherwise the one that is not the reference.
     fn blamed(&self, compared: &Compared) -> Blamed {
         let states = &self.subject.check.states;
-        let is_zoneless =
-            |guide: usize, channel: usize| states[guide].without_zone.contains(&channel);
+        let is_zoneless = |guide: usize, channel: usize| {
+            states[guide].without_zone.binary_search(&channel).is_ok()
+        };
         let this = is_zoneless(compared.guide, compared.channel);
         let reference = is_zoneless(compared.reference, compared.reference_channel);
         let is_trusted = self.trusted == Some(compared.reference);
@@ -258,9 +264,10 @@ impl Writer<'_> {
                         &this,
                     ),
                 };
-                let states_offset = !self.subject.check.states[guide]
+                let states_offset = self.subject.check.states[guide]
                     .without_zone
-                    .contains(&channel);
+                    .binary_search(&channel)
+                    .is_err();
                 let is_unsure = states_offset && !is_trusted;
                 let mut reason = format!(
                     "{own} has the clock of {zone}, and read that way it agrees with {other}"
