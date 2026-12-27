@@ -2,7 +2,7 @@
 # Feeds endless guides to the program, with a limit on memory and time for each.
 set -euo pipefail
 program=$1
-ulimit -v 1000000
+ulimit -Sv 1000000
 head='<tv><channel id="a"><display-name>a</display-name></channel>'
 programme='<programme start="202612251000" channel="a"><title>'
 status=0
@@ -29,7 +29,7 @@ try comment "$head<!-- " 'x '
 try comments '<tv>' '<!--x-->'
 try doctype '<!DOCTYPE tv [' '<!ENTITY a "&a;&a;">'
 try nothing '' '<a>'
-ulimit -v 2000000
+ulimit -Sv 2000000
 python3 fuzz/titles | timeout 300 "$program" check - --max-size 4G > /dev/null || code=$?
 echo "titles    check  exit ${code:-0}"
 [[ ${code:-0} -eq 0 ]] || status=1
