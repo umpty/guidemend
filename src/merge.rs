@@ -273,7 +273,7 @@ pub fn select(guides: &Guides, rules: &Rules, targets: &[Target]) -> Selection {
 
 /// Leaves out programmes that are the same as another one of the same guide in
 /// every character. The list is in the order of time.
-fn without_repeats(airings: &[Airing], list: &[usize]) -> Vec<usize> {
+pub fn without_repeats(airings: &[Airing], list: &[usize]) -> Vec<usize> {
     let mut own = Vec::with_capacity(list.len());
     let mut seen = HashSet::new();
     let mut start = None;
@@ -381,7 +381,8 @@ pub fn write(
                 .map(|at| guides.airings[*at].start)
                 .find(|start| *start > airing.start);
             let mut stop = None;
-            match (airing.stop, next) {
+            // An end that is no later than the start is none.
+            match (airing.stop.filter(|stop| *stop > airing.start), next) {
                 (None, Some(next)) if rules.adds_stops && next - airing.start <= LONGEST_OPEN => {
                     summary.stops_added += 1;
                     stop = Some(next);

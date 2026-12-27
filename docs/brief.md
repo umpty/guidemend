@@ -36,6 +36,8 @@ Rust: guides are hundreds of megabytes of untrusted input, and the tool ships as
 
 ## Scope
 
+- `guidemend check` says what is wrong in guides, between guides and between a guide and a playlist.
+- `guidemend propose` writes that as a file with rules.
 - `guidemend merge` makes one guide of several, with the channels of a playlist and the rules of a file.
 
 ## Non goals
@@ -69,6 +71,9 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 
 ## Choices
 
+- **A difference between two guides is only certain with titles.** Start times alone fall together by chance on every full hour, so they give a hint and no rule. The numbers (10 programmes, 8 of 10 together, half of the titles, no other difference half as good) are tested with pairs of good guides that have other programmes.
+- **Only a finding with a remedy gives exit code 1.** Each has a rule that settles it, so `check --rules` is silent until something new goes wrong. Holes, missing ends and entries without a guide are normal, and are only told.
+- **An entry of the playlist is certain only by the same name.** Spaces, dashes and words such as HD do not count. Numbers, `+1` and regions do, and UHD is asked about, because such a channel often has programmes of its own.
 - **Its own reader for XML.** A parser that follows the rules has to stop at the first fault, and the faults are the reason for this tool. Reading goes on at the next tag instead. The tests compare what it writes with an ordinary parser.
 - **Nothing in times and names changes without a rule.** What is always repaired is what no reader could read, and it means the same afterwards.
 - **A programme of a later guide is used whole or not at all.** Cutting one to the size of a hole would invent a time.

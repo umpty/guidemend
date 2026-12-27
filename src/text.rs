@@ -214,7 +214,8 @@ pub fn name(text: &str) -> String {
     }
 }
 
-fn is_visible(character: char) -> bool {
+/// Whether a reader sees that it is there, and it is nothing but itself.
+pub fn is_visible(character: char) -> bool {
     !(character.is_control()
         || character.is_whitespace() && character != ' '
         || matches!(character,

@@ -287,6 +287,15 @@ fn find(
     sources: &[SourceName],
     absent: &mut Vec<String>,
 ) -> Result<Option<usize>, String> {
+    let found = find_source(name, sources)?;
+    if found.is_none() && !absent.iter().any(|known| known == name) {
+        absent.push(name.to_owned());
+    }
+    Ok(found)
+}
+
+/// The guide with this path, or else with this file name when only one has it.
+pub fn find_source(name: &str, sources: &[SourceName]) -> Result<Option<usize>, String> {
     if let Some(at) = sources.iter().position(|source| source.given == name) {
         return Ok(Some(at));
     }
@@ -295,17 +304,11 @@ fn find(
         .enumerate()
         .filter(|(_, source)| source.file == name);
     match (all.next(), all.next()) {
-        (Some((at, _)), None) => Ok(Some(at)),
         (Some(_), Some(_)) => Err(format!(
             "two guides are called {}. Write the path as it is on the command line",
             shown(name)
         )),
-        _ => {
-            if !absent.iter().any(|known| known == name) {
-                absent.push(name.to_owned());
-            }
-            Ok(None)
-        }
+        (found, _) => Ok(found.map(|(at, _)| at)),
     }
 }
 

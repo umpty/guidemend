@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::collect::{Guides, Keep, collect};
 use crate::failure::{Failure, reason};
+use crate::findings::{self, Style, Subject};
 use crate::merge::{self, Summary, Targets};
 use crate::output::Output;
 use crate::playlist::{self, Playlist};
@@ -17,7 +18,8 @@ use crate::progress::Progress;
 use crate::report::{self, Table, count, grouped, some};
 use crate::rules::{self, Rules, SourceName};
 use crate::text::name as shown;
-use crate::{input, text};
+use crate::time::Zone;
+use crate::{check, input, propose, text};
 
 const WRONG_USAGE: u8 = 2;
 const NOT_ALL: u8 = 3;
@@ -29,15 +31,52 @@ A guide is a file in XMLTV format, also when it is packed with gzip. - is
 standard input.
 
 Examples:
-  guidemend merge first.xml second.xml.gz --output guide.xml
-  guidemend merge first.xml --list my.m3u --rules fix.toml --output guide.xml
+  guidemend check first.xml second.xml.gz --list my.m3u
+  guidemend propose first.xml second.xml.gz --list my.m3u > fix.toml
+  guidemend merge first.xml second.xml.gz --list my.m3u --rules fix.toml \\
+    --output guide.xml
 
 Exit codes:
-  0  done
-  1  failed, and nothing was written
+  0  done, and for check: nothing is certainly wrong
+  1  check found something that is wrong, or a command failed and wrote nothing
   2  wrong usage, or a fault in the rules
   3  done, but not everything could be read or used. What is missing is named
 Stopped by a signal: 128 and its number, 130 for Ctrl-C.";
+
+const CHECK_HELP: &str = "\
+Nothing is changed. First comes what is certainly wrong, and after an empty line
+what is only useful to know.
+
+A second guide shows whether the times are right. For each channel that both have,
+the start times and titles are compared. A difference counts when at least 10
+programmes can be compared, 8 of 10 start together once it is taken away, half of
+those have the same title, and no other difference fits even half as well. Which
+of the two guides is wrong cannot be seen from that. --trust names the right one.
+
+A guide in local time is found when its clock is that of --zone, or without it of
+the time zone of this machine.
+
+With --rules the guides are checked as merge would read them.
+
+--json writes one object:
+  findings             how many things are certainly wrong
+  guides               for each guide: guide, channels, programmes, first, last,
+                       without_zone, overlaps, overlapping, gaps, without_end,
+                       reversed, repeated
+  times                for each channel in two guides: guide, channel, reference,
+                       reference_channel, result (agrees, later, zone, mixed,
+                       perhaps, too-few or other-programmes), minutes_later, zone,
+                       zone_of, compared, together, alike
+  names                channels with another identifier in an earlier guide: guide,
+                       channel, is, sure
+  playlist             for each entry: entry, tvg_id, result (linked, sure, perhaps
+                       or none), channels, why, minutes_later, player_minutes
+  repairs, missing     what merge repairs and what cannot be used, in words";
+
+const PROPOSE_HELP: &str = "\
+Writes a rules file for merge, made from what check finds. A rule that is certain
+is switched on. One that is not is there behind a #, with the reason: remove the #
+when you know that it is right. Rules in --rules are not written again.";
 
 const MERGE_HELP: &str = "\
 The first guide counts. Where it has nothing for a channel, the next one fills
@@ -52,7 +91,7 @@ otherwise with its name.
 
 The rules file is TOML. Every part of it can be left out:
 
-  add-stops = true        # a programme without an end gets the start of the next
+  add-stops = true        # a programme without a real end gets the start of the next
   trim-overlaps = true    # a programme ends when the next one starts
 
   [[times]]               # how the times of a guide are read
@@ -88,7 +127,7 @@ The rules file is TOML. Every part of it can be left out:
 
 /// Merges TV guides in XMLTV format and repairs their times and channel names
 #[derive(Debug, Parser)]
-#[command(name = "guidemend", version, about, after_help = HELP)]
+#[command(name = "guidemend", bin_name = "guidemend", version, about, after_help = HELP)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -96,6 +135,12 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Report what is wrong in guides, and exit with 1 when something is
+    #[command(after_help = CHECK_HELP)]
+    Check(Check),
+    /// Write a rules file with what would repair it
+    #[command(after_help = PROPOSE_HELP)]
+    Propose(Propose),
     /// Write one guide made of others
     #[command(after_help = MERGE_HELP)]
     Merge(Merge),
@@ -107,13 +152,46 @@ enum Command {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Page {
+    Check,
+    Propose,
     Merge,
+}
+
+#[derive(Debug, Args)]
+struct Check {
+    #[command(flatten)]
+    reading: Reading,
+    #[command(flatten)]
+    comparing: Comparing,
+    #[command(flatten)]
+    telling: Telling,
+}
+
+#[derive(Debug, Args)]
+struct Propose {
+    #[command(flatten)]
+    reading: Reading,
+    #[command(flatten)]
+    comparing: Comparing,
+}
+
+#[derive(Debug, Args)]
+struct Comparing {
+    /// A time zone whose clock a guide can follow, such as Europe/Amsterdam. Can be
+    /// given more than once. By default the one of this machine
+    #[arg(long, value_name = "ZONE", value_parser = Zone::named)]
+    zone: Vec<Zone>,
+    /// The guide whose times are right
+    #[arg(long, value_name = "GUIDE")]
+    trust: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
 struct Merge {
     #[command(flatten)]
     reading: Reading,
+    #[command(flatten)]
+    telling: Telling,
     /// Write the guide to this file, packed when its name ends in .gz. By default
     /// it goes to standard output
     #[arg(long, short, value_name = "FILE")]
@@ -137,6 +215,10 @@ struct Reading {
     /// Refuse a file that is larger than this when it is unpacked
     #[arg(long, value_name = "SIZE", default_value = "2G", value_parser = read_size)]
     max_size: u64,
+}
+
+#[derive(Debug, Args)]
+struct Telling {
     /// Write the result as JSON
     #[arg(long)]
     json: bool,
@@ -193,6 +275,8 @@ pub fn main() -> ExitCode {
 
 fn run(cli: &Cli) -> Result<ExitCode, Failure> {
     match &cli.command {
+        Command::Check(check) => run_check(check),
+        Command::Propose(propose) => run_propose(propose),
         Command::Merge(merge) => run_merge(merge),
         Command::Completions { shell } => {
             let mut script = Vec::new();
@@ -203,7 +287,11 @@ fn run(cli: &Cli) -> Result<ExitCode, Failure> {
             let mut page = Vec::new();
             let mut whole = Cli::command();
             whole.build();
-            let name = command.as_ref().map(|Page::Merge| "merge");
+            let name = command.map(|page| match page {
+                Page::Check => "check",
+                Page::Propose => "propose",
+                Page::Merge => "merge",
+            });
             let about = match name {
                 None => whole,
                 Some(name) => whole
@@ -313,6 +401,106 @@ impl Reading {
     }
 }
 
+/// The guides of a comparison, and what was found in them.
+struct Examined {
+    given: Given,
+    guides: Guides,
+    check: check::Check,
+    trusted: Option<usize>,
+}
+
+impl Examined {
+    fn new(reading: &Reading, comparing: &Comparing) -> Result<Self, Failure> {
+        let given = reading.given()?;
+        let find = |trust: &PathBuf| {
+            let trust = trust.to_string_lossy();
+            let place = rules::find_source(&trust, &given.names).map_err(Failure::Usage)?;
+            let absent = || {
+                let name = shown(&trust);
+                Failure::Usage(format!("--trust: {name} is not among the guides"))
+            };
+            place.ok_or_else(absent)
+        };
+        let trusted = comparing.trust.as_ref().map(find).transpose()?;
+        let guides = reading.collect(&given, Keep::Titles)?;
+        let here = Zone::here();
+        let zones = if comparing.zone.is_empty() {
+            here.as_slice()
+        } else {
+            &comparing.zone
+        };
+        let options = check::Options { zones, trusted };
+        let check = check::check(&guides, &given.rules, given.playlist.as_ref(), &options);
+        Ok(Self {
+            given,
+            guides,
+            check,
+            trusted,
+        })
+    }
+
+    fn subject<'a>(&'a self, list: Option<&'a str>) -> Subject<'a> {
+        Subject {
+            guides: &self.guides,
+            check: &self.check,
+            rules: &self.given.rules,
+            playlist: list.zip(self.given.playlist.as_ref()),
+        }
+    }
+}
+
+fn run_check(options: &Check) -> Result<ExitCode, Failure> {
+    let (reading, telling) = (&options.reading, &options.telling);
+    let examined = Examined::new(reading, &options.comparing)?;
+    let list = reading
+        .list
+        .as_ref()
+        .map(|path| shown(&path.to_string_lossy()));
+    let subject = examined.subject(list.as_deref());
+    let (repairs, missing) = faults(reading, &examined.guides);
+    if telling.json {
+        _ = print_json(&findings::json(&subject, repairs, missing.clone()))?;
+    } else {
+        let style = Style {
+            is_quiet: telling.quiet,
+            is_verbose: telling.verbose,
+        };
+        let mut text = findings::words(&subject, style);
+        if !telling.quiet {
+            for repair in &repairs {
+                _ = writeln!(text, "merge repairs {repair}");
+            }
+        }
+        _ = print(text.as_bytes())?;
+    }
+    for missing in &missing {
+        complain(missing);
+    }
+    Ok(if !missing.is_empty() {
+        ExitCode::from(NOT_ALL)
+    } else if examined.check.findings(&examined.given.rules) > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn run_propose(options: &Propose) -> Result<ExitCode, Failure> {
+    let reading = &options.reading;
+    let examined = Examined::new(reading, &options.comparing)?;
+    let subject = examined.subject(reading.list.as_ref().map(|_| "the playlist"));
+    _ = print(propose::propose(&subject, examined.trusted)?.as_bytes())?;
+    let (_, missing) = faults(reading, &examined.guides);
+    for missing in &missing {
+        complain(missing);
+    }
+    Ok(if missing.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(NOT_ALL)
+    })
+}
+
 #[derive(Serialize)]
 struct Merged<'a> {
     output: Option<String>,
@@ -329,7 +517,7 @@ fn run_merge(merge: &Merge) -> Result<ExitCode, Failure> {
         .output
         .as_deref()
         .is_some_and(|path| path != Path::new("-"));
-    if reading.json && !is_file && !merge.dry_run {
+    if merge.telling.json && !is_file && !merge.dry_run {
         let message = "--json goes to standard output, so --output has to name a file";
         return Err(Failure::Usage(message.to_owned()));
     }
@@ -379,7 +567,7 @@ fn report_merge(
     let (repairs, missing) = faults(reading, guides);
     let output = merge.output.as_ref().filter(|_| !merge.dry_run);
     let output = output.map(|path| path.to_string_lossy());
-    if reading.json {
+    if merge.telling.json {
         let merged = Merged {
             output: output.as_deref().map(text::show),
             summary,
@@ -392,7 +580,7 @@ fn report_merge(
             missing: missing.clone(),
         };
         _ = print_json(&merged)?;
-    } else if !reading.quiet {
+    } else if !merge.telling.quiet {
         let mut table = Table::new();
         let name = match output {
             Some(name) => shown(&name),
@@ -409,7 +597,7 @@ fn report_merge(
         }
         if let (Some(path), Some(list)) = (&reading.list, &given.playlist) {
             let name = shown(&path.to_string_lossy());
-            describe_playlist(&mut table, &name, list, targets, reading.verbose);
+            describe_playlist(&mut table, &name, list, targets, merge.telling.verbose);
         }
         if summary.stops_added > 0 {
             table.row(

@@ -48,6 +48,10 @@ pub struct Channel {
 }
 
 impl Channel {
+    pub fn is_described_by(&self, guide: usize) -> bool {
+        self.described.iter().any(|by| usize::from(*by) == guide)
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         let names = self.parts.iter().filter(|part| part.name == "display-name");
         names
