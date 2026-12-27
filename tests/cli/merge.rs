@@ -194,6 +194,7 @@ fn failing_leaves_the_old_guide() {
     let place = two();
     for (name, content) in [
         ("page.xml", &b"<html>404</html>"[..]),
+        ("empty.xml", b"<tv></tv>"),
         ("packed.xml.xz", b"\xfd7zXZ\0"),
         ("bad.toml", b"[[times]]\nsource = 'a.xml'\nshfit = '1h'\n"),
         ("list.toml", b"[[playlist]]\nentry = 'a'\nchannel = 'b'\n"),
@@ -317,8 +318,11 @@ mod unix {
         for (name, number) in [("-INT", 2), ("-TERM", 15), ("-HUP", 1)] {
             let place = Place::new(&[("out.xml", b"old")]);
             let mut child = waiting(&place);
+            // Waiting closes the input, and then the program would end by itself.
+            let input = child.stdin.take();
             signal(&child, name);
             assert_eq!(child.wait().unwrap().code(), Some(128 + number));
+            drop(input);
             assert_eq!(place.names(), ["out.xml"]);
             assert_eq!(place.read("out.xml"), "old");
         }

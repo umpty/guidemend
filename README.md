@@ -67,7 +67,7 @@ Local time is recognized by the zone of `--zone`, or of this machine. A zone fol
 
 The first guide counts. Where it has nothing for a channel, the next one fills the hole. With `--list` only the channels of your playlist stay, under the `tvg-id` or name that they have there. The addresses in the playlist are never shown or kept.
 
-`guide.xml` is replaced in one step, so a player that reads it at that moment sees the old or the new one. With a name that ends in `.gz` it is packed.
+`guide.xml` is replaced in one step, so a player that reads it at that moment sees the old or the new one. With a name that ends in `.gz` it is packed. When no programme is left, nothing is written and the old guide stays.
 
 Times and names only change when a rule says so. This is always repaired: a raw `&` or `<`, bytes that are not in the encoding of the file, characters and names that XML does not have, tags without an end, and parts in another order than the DTD of XMLTV asks for. Everything else stays, also elements that XMLTV does not know.
 

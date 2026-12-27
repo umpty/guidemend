@@ -543,11 +543,16 @@ fn run_merge(merge: &Merge) -> Result<ExitCode, Failure> {
     let mut targets = merge::targets(&guides, &given.rules, given.playlist.as_ref())?;
     let selection = merge::select(&guides, &given.rules, &targets.all);
     let is_empty = selection.of_channel.iter().all(Vec::is_empty);
-    if is_empty && !guides.airings.is_empty() {
-        return Err(Failure::Failed(
-            "none of the guides has a programme for a channel of the playlist, so nothing was written"
-                .to_owned(),
-        ));
+    if is_empty {
+        let what = if guides.airings.is_empty() {
+            "none of the guides has a programme that can be used"
+        } else {
+            "none of the guides has a programme for a channel of the playlist"
+        };
+        for missing in faults(reading, &guides).1 {
+            complain(&missing);
+        }
+        return Err(Failure::Failed(format!("{what}, so nothing was written")));
     }
     let mut fill = |out: &mut dyn Write, name: &str| {
         merge::write(
