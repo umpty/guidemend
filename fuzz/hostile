@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Feeds endless guides to the program, with a limit on memory and time for each.
+set -euo pipefail
+program=$1
+ulimit -v 1000000
+head='<tv><channel id="a"><display-name>a</display-name></channel>'
+programme='<programme start="202612251000" channel="a"><title>'
+status=0
+try() {
+  local name=$1 start=$2 piece=$3
+  for command in merge check; do
+    local code=0
+    { printf '%s' "$start"; yes "$piece" | tr -d '\n'; } 2> /dev/null |
+      timeout 120 "$program" "$command" - --max-size 500M > /dev/null 2> hostile.log || code=${PIPESTATUS[1]}
+    printf '%-9s %-6s exit %s  %s\n' "$name" "$command" "$code" "$(head -c 150 hostile.log | head -n 1)"
+    case $code in 1 | 3) ;; *) status=1 ;; esac
+  done
+}
+try spaces "$head" '                '
+try text "$head$programme" 'and so on '
+try nest "$head$programme" '<b>'
+try elements "$head<programme start=\"202612251000\" channel=\"a\">" '<x/>'
+try parts "$head<programme start=\"202612251000\" channel=\"a\">" '<title>a</title>'
+try unended "$head" "$programme"
+try backwards "$head" '<programme start="202612251000" stop="202612250900" channel="a"/><programme start="202612240000" channel="a"/>'
+try names "$head<channel id=\"b\">" '<display-name>b</display-name>'
+try attribute "$head<programme " 'a="1" '
+try comment "$head<!-- " 'x '
+try comments '<tv>' '<!--x-->'
+try doctype '<!DOCTYPE tv [' '<!ENTITY a "&a;&a;">'
+try nothing '' '<a>'
+rm -f hostile.log
+exit "$status"
