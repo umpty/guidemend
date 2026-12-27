@@ -15,7 +15,9 @@ use crate::time::{self, Reading, Stamp, Unread};
 
 const MOST_PROGRAMMES: usize = 5_000_000;
 const MOST_CHANNELS: usize = 200_000;
-const MOST_CHANNEL_BYTES: usize = 256 * 1024 * 1024;
+const MOST_CHANNEL_BYTES: usize = 64 * 1024 * 1024;
+/// Attributes of the guides themselves, of which the DTD has six.
+const MOST_HEAD: usize = 256;
 const LONGEST_TITLE: usize = 120;
 const MOST_TITLE_BYTES: usize = 64 * 1024 * 1024;
 /// How much is read at once from programmes that follow each other.
@@ -137,6 +139,13 @@ impl Titles {
     }
 }
 
+/// What is known about a channel, to add only what is new.
+#[derive(Default)]
+struct Described {
+    names: HashSet<String>,
+    kinds: HashSet<String>,
+}
+
 /// The programme before this one on the same channel.
 #[derive(Clone, Copy)]
 struct Last {
@@ -160,6 +169,7 @@ struct Collector<'a> {
     random: RandomState,
     text: Option<Spool>,
     channel_bytes: usize,
+    described: HashMap<u32, Described>,
     is_full: bool,
     record: String,
     guides: Guides,
@@ -185,6 +195,7 @@ pub fn collect<R: Read>(
         random: RandomState::new(),
         text,
         channel_bytes: 0,
+        described: HashMap::new(),
         is_full: false,
         record: String::new(),
         guides: Guides {
@@ -232,6 +243,11 @@ pub fn collect<R: Read>(
         seen_channels.push(std::mem::take(&mut collector.routes).into_keys().collect());
     }
     let mut guides = collector.guides;
+    for channel in &mut guides.channels {
+        channel
+            .parts
+            .sort_by_key(|part| guide::channel_rank(&part.name));
+    }
     if matches!(keep, Keep::Titles) {
         // Each channel of each guide is then one piece, in the order of time.
         let order = |airing: &Airing| (airing.channel, airing.source, airing.start, airing.at);
@@ -394,6 +410,9 @@ impl Sink for Collector<'_> {
     fn head(&mut self, attributes: Vec<(String, String)>) {
         let is_prefix = |name: &str| name.starts_with("xmlns:");
         let head = &mut self.guides.head;
+        if head.len() > MOST_HEAD {
+            return;
+        }
         let has_own = head.iter().any(|(name, _)| !is_prefix(name));
         for (name, value) in attributes {
             let is_known = head.iter().any(|(known, _)| *known == name);
@@ -419,25 +438,24 @@ impl Sink for Collector<'_> {
         }
         let known = &mut self.guides.channels[channel as usize];
         known.described.push(source);
-        if known.parts.is_empty() {
-            known.parts = parts;
-            return;
-        }
-        let is_name = |part: &Part| part.name == "display-name";
-        let mut names: HashSet<String> = known.names().map(str::to_owned).collect();
-        let kinds: HashSet<String> = known.parts.iter().map(|part| part.name.clone()).collect();
-        let is_new = |part: &Part| {
-            if is_name(part) {
-                names.insert(part.text.trim().to_owned())
+        // The first guide counts, and others add names and what it does not have.
+        let described = self.described.entry(channel).or_default();
+        let kinds: Vec<bool> = parts
+            .iter()
+            .map(|part| !described.kinds.contains(&part.name))
+            .collect();
+        for (part, is_new_kind) in parts.into_iter().zip(kinds) {
+            let is_first = known.described.len() == 1;
+            let is_new = if part.name == "display-name" {
+                described.names.insert(part.text.trim().to_owned()) || is_first
             } else {
-                !kinds.contains(&part.name)
+                is_new_kind
+            };
+            if is_new {
+                described.kinds.insert(part.name.clone());
+                known.parts.push(part);
             }
-        };
-        let new: Vec<Part> = parts.into_iter().filter(is_new).collect();
-        known.parts.extend(new);
-        known
-            .parts
-            .sort_by_key(|part| guide::channel_rank(&part.name));
+        }
     }
 
     fn programme(&mut self, programme: &Programme) -> Result<(), Failure> {

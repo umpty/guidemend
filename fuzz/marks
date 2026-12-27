@@ -1,0 +1,66 @@
+"""Writes small packed guides into a directory that make a careless reader look at the same text again and again."""
+
+import gzip
+import sys
+from pathlib import Path
+
+MIB = 1 << 20
+START = b'<tv><programme start="20261225100000" channel="a"><title>T</title></programme>'
+MARKS = {
+    "section": b"<![CDATA[",
+    "section-closing": b"<![CDATA[</programme",
+    "section-opening": b"<![CDATA[<programme >",
+    "section-ended": b"<![CDATA[]]>",
+    "comment": b"<!--",
+    "comment-closing": b"<!--</programme",
+    "comment-opening": b"<!--<programme ",
+    "comment-ended": b"<!---->",
+    "instruction": b"<?",
+    "instruction-named": b"<?x",
+    "instruction-marks": b"<?x?????",
+    "instruction-ended": b"<?x?>",
+    "bracket": b"<",
+    "tag": b"<a",
+    "tag-quote": b'<a b="',
+    "tag-value": b"<a b=",
+    "end": b"</a",
+    "end-of-nothing": b"</a>",
+    "nested": b"<a>",
+    "doctype": b"<!DOCTYPE",
+    "doctype-inside": b"<!DOCTYPE [",
+    "doctype-comment": b"<!DOCTYPE [<!--",
+    "doctype-ended": b"<!DOCTYPE a>",
+    "declaration": b"<!",
+    "ampersand": b"&",
+    "ampersand-long": b"&" + b"a" * 60,
+    "section-end": b"]]>",
+    "wrong-byte": b"\xe9",
+    "control": b"\x01",
+    "guide": b"<tv>",
+}
+
+
+def programme(at: int, title: str) -> str:
+    return f'<programme start="2026122510{at % 2:02}00 +0000" channel="c{at // 2000}"><title>{title}</title></programme>'
+
+
+def main() -> None:
+    directory = Path(sys.argv[1])
+
+    def write(name: str, *parts: bytes) -> None:
+        (directory / f"{name}.gz").write_bytes(gzip.compress(b"".join(parts), 1))
+
+    for name, mark in MARKS.items():
+        many = mark * (14 * MIB // len(mark))
+        write(name, START, b"<!--", b"x" * (9 * MIB), b"-->", many, b"</tv>")
+        write(f"{name}-in-title", START[: -len(b"T</title></programme>")], many, b"</tv>")
+    numbers = range(200_000)
+    write("names", b"<tv>", *(b'<channel id="a"><display-name>n%d</display-name></channel>' % at for at in numbers))
+    write("kinds", b"<tv>", *(b'<channel id="a"><k%d/></channel>' % at for at in numbers))
+    write("prefixes", *(b'<tv xmlns:p%d="u">' % at for at in numbers), START)
+    write("attributes", b"<tv", *(b' a%d=""' % at for at in numbers), b">", START)
+    at_once = "".join(programme(at, f"title {at * 7919 % 1_000_003}") for at in numbers)
+    write("at-once", b"<tv>", at_once.encode(), b"</tv>")
+
+
+main()

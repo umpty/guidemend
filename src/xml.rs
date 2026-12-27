@@ -205,15 +205,20 @@ fn leaves_open(inside: &[u8]) -> bool {
     })
 }
 
-/// The end of a CDATA section. No title holds the tags of a programme.
+/// The end of a CDATA section. No title holds the tags of a programme. The next
+/// section is looked for first and nothing behind it, because after a broken mark the
+/// same text is read again.
 fn section(rest: &[u8]) -> Option<(Shape, usize)> {
-    let own = &rest[SECTION.len()..];
+    let next = memmem::find(&rest[SECTION.len()..], SECTION).map(|at| at + SECTION.len());
+    let own = &rest[SECTION.len()..next.unwrap_or(rest.len())];
     let end = memmem::find(own, b"]]>");
     let inside = &own[..end.unwrap_or(own.len())];
-    let marks: [&[u8]; 3] = [b"</programme", b"<programme ", SECTION];
-    if marks
-        .iter()
-        .any(|mark| memmem::find(inside, mark).is_some())
+    let marks: [&[u8]; 2] = [b"</programme", b"<programme "];
+    let is_open = end.is_none() && next.is_some();
+    if is_open
+        || marks
+            .iter()
+            .any(|mark| memmem::find(inside, mark).is_some())
     {
         return Some((Shape::Broken, SECTION.len()));
     }

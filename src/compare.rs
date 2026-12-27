@@ -27,8 +27,10 @@ const CLOCK_STEP: i64 = 30 * MINUTE;
 const FEWEST_WITH_OTHERS: u32 = 3;
 /// Limits on the work for one channel with very many programmes.
 const MOST_COMPARED: usize = 2000;
-const MOST_VOTERS: usize = 400;
-const MOST_NEAR: usize = 400;
+const MOST_VOTERS: usize = 200;
+const MOST_NEAR: usize = 200;
+/// How many programmes that start at one time are looked at.
+const MOST_AT_ONCE: usize = 8;
 const CANDIDATES: usize = 12;
 /// One in this many programmes is the least that makes one explanation better than
 /// another one.
@@ -373,7 +375,10 @@ impl Comparison<'_> {
             .filter(|show| covered.contains(&(show.start + shift)));
         for show in inside.take(MOST_COMPARED) {
             evidence.compared += 1;
-            let mut near = self.near(show.start + shift, TOLERANCE).peekable();
+            let mut near = self
+                .near(show.start + shift, TOLERANCE)
+                .take(MOST_AT_ONCE)
+                .peekable();
             if near.peek().is_some() {
                 evidence.together += 1;
                 evidence.alike += u32::from(near.any(|other| self.are_alike(show, other)));
@@ -392,7 +397,7 @@ impl Comparison<'_> {
             .iter()
             .filter(|show| (first..=last).contains(&show.start));
         let fits = |show: &Show, shift: i64| {
-            let mut near = self.near(show.start + shift, TOLERANCE);
+            let mut near = self.near(show.start + shift, TOLERANCE).take(MOST_AT_ONCE);
             u32::from(near.any(|other| self.are_alike(show, other)))
         };
         let fits: Vec<(u32, u32)> = shows

@@ -123,12 +123,8 @@ fn programmes(subject: &Subject, style: Style, found: &mut Table, notes: &mut Ta
                 ),
             );
         }
-        let source = &subject.guides.sources[at];
-        if source.untitled > 0 {
-            notes.row(
-                "titles",
-                format!("in {guide} {}", crate::report::untitled(source)),
-            );
+        for remark in crate::report::remarks(&subject.guides.sources[at]) {
+            notes.row("guides", format!("in {guide} {remark}"));
         }
         if state.gaps > 0 {
             notes.row(
@@ -273,7 +269,7 @@ fn hint(subject: &Subject, compared: &Compared) -> String {
     ];
     let zoneless = sides
         .iter()
-        .find(|(guide, channel)| states[*guide].without_zone.contains(channel));
+        .find(|(guide, channel)| states[*guide].without_zone.binary_search(channel).is_ok());
     match (zoneless, &compared.verdict) {
         (Some((guide, _)), _) => {
             format!(
@@ -461,6 +457,7 @@ pub struct Json {
     times: Vec<JsonTimes>,
     names: Vec<JsonName>,
     playlist: Option<Vec<JsonEntry>>,
+    notes: Vec<String>,
     repairs: Vec<String>,
     missing: Vec<String>,
 }
@@ -492,6 +489,12 @@ pub fn json(subject: &Subject, repairs: Vec<String>, missing: Vec<String>) -> Js
             .collect(),
         names: names.collect(),
         playlist,
+        notes: subject
+            .guides
+            .sources
+            .iter()
+            .flat_map(crate::report::with_guide(crate::report::remarks))
+            .collect(),
         repairs,
         missing,
     }

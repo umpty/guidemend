@@ -102,13 +102,34 @@ pub fn losses(source: &Source) -> Vec<String> {
     losses
 }
 
-/// For guides that have programmes without a title.
-pub fn untitled(source: &Source) -> String {
-    let has = if source.untitled == 1 { "has" } else { "have" };
-    format!(
-        "{} {has} no title, which XMLTV asks for",
-        count(source.untitled, "programme")
-    )
+/// Words about a guide, with its name in front.
+pub fn with_guide(words: fn(&Source) -> Vec<String>) -> impl Fn(&Source) -> Vec<String> {
+    move |source| {
+        let name = guide(source);
+        words(source)
+            .into_iter()
+            .map(|words| format!("{name}: {words}"))
+            .collect()
+    }
+}
+
+/// What is good to know about a guide, and neither repaired nor missing.
+pub fn remarks(source: &Source) -> Vec<String> {
+    let mut remarks = Vec::new();
+    if source.untitled > 0 {
+        let has = if source.untitled == 1 { "has" } else { "have" };
+        let number = count(source.untitled, "programme");
+        remarks.push(format!("{number} {has} no title, which XMLTV asks for"));
+    }
+    let hidden = source.faults.hidden;
+    if hidden > 0 {
+        let is = if hidden == 1 { "is" } else { "are" };
+        remarks.push(format!(
+            "{} {is} inside a comment",
+            count(hidden, "programme")
+        ));
+    }
+    remarks
 }
 
 /// What was put right in a guide without losing anything.
