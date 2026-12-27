@@ -393,11 +393,10 @@ impl Sink for Collector<'_> {
             }
         };
         let new: Vec<Part> = parts.into_iter().filter(is_new).collect();
-        let (own, others): (Vec<Part>, Vec<Part>) = std::mem::take(&mut known.parts)
-            .into_iter()
-            .partition(is_name);
-        let (new, more): (Vec<Part>, Vec<Part>) = new.into_iter().partition(is_name);
-        known.parts = [own, new, others, more].into_iter().flatten().collect();
+        known.parts.extend(new);
+        known
+            .parts
+            .sort_by_key(|part| guide::channel_rank(&part.name));
     }
 
     fn programme(&mut self, programme: &Programme) -> Result<(), Failure> {
@@ -693,7 +692,7 @@ pub mod tests {
     fn describes_a_channel_once() {
         let found = guides(
             &[
-                "<channel id='1'><display-name>One</display-name><icon src='a'/></channel><channel id='1'><display-name>Uno</display-name></channel>",
+                "<channel id='1'><display-name>One</display-name><icon src='a'/><lcn>1</lcn></channel><channel id='1'><display-name>Uno</display-name></channel>",
                 "<channel id='x'><display-name>One</display-name><display-name>Eins</display-name><icon src='b'/><url>u</url></channel>",
             ],
             "[[rename]]\nsource = 'b.xml'\nchannel = 'x'\nto = '1'",
@@ -712,7 +711,8 @@ pub mod tests {
                 "<display-name>Uno</display-name>",
                 "<display-name>Eins</display-name>",
                 "<icon src=\"a\"/>",
-                "<url>u</url>"
+                "<url>u</url>",
+                "<lcn>1</lcn>"
             ]
         );
         assert_eq!(found.channels[0].described, [0, 0, 1]);

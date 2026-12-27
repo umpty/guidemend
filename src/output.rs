@@ -309,4 +309,25 @@ mod tests {
         assert!(write(&directory.path().join("no/guide.xml"), "x").is_err());
         write(Path::new("/dev/null"), "x").unwrap();
     }
+
+    /// Needs a user with a second group, as those of the workers are.
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_group() {
+        use std::os::unix::fs::{MetadataExt, chown};
+        let groups = std::process::Command::new("id").arg("-G").output().unwrap();
+        let groups = String::from_utf8(groups.stdout).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("guide.xml");
+        fs::write(&path, "old").unwrap();
+        let first = fs::metadata(&path).unwrap().gid();
+        let mut groups = groups
+            .split_whitespace()
+            .map(|group| group.parse::<u32>().unwrap());
+        if let Some(other) = groups.find(|group| *group != first) {
+            chown(&path, None, Some(other)).unwrap();
+            write(&path, "new").unwrap();
+            assert_eq!(fs::metadata(&path).unwrap().gid(), other);
+        }
+    }
 }

@@ -636,6 +636,11 @@ impl Element {
     }
 }
 
+/// The place of a part of a channel in the order of the DTD, last when it is none.
+pub fn channel_rank(name: &str) -> usize {
+    rank(&CHANNEL, name)
+}
+
 fn rank(order: &[&str], name: &str) -> usize {
     let known = order.iter().position(|known| *known == name);
     known.unwrap_or(order.len())

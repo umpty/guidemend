@@ -769,7 +769,7 @@ mod tests {
     }
 
     proptest::proptest! {
-        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(400))]
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1000))]
         #[test]
         fn whatever_comes_in_a_strict_parser_reads_what_goes_out(
             pieces in proptest::collection::vec(proptest::sample::select(vec![

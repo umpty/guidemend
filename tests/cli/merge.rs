@@ -150,6 +150,21 @@ fn names_what_is_missing_also_when_quiet() {
 }
 
 #[test]
+fn characters_that_cannot_be_read_are_counted() {
+    let guide = b"<?xml version='1.0' encoding='Shift_JIS'?><tv><programme start='202612251000' channel='a'><title>a\xff</title></programme></tv>";
+    let place = Place::new(&[("a.xml", guide)]);
+    let answer = place.run(&["merge", "a.xml"]);
+    assert_eq!(answer.code, Some(3));
+    assert!(
+        answer
+            .err
+            .contains("lost 1 character that its encoding does not have"),
+        "{}",
+        answer.err
+    );
+}
+
+#[test]
 fn entities_are_never_resolved_and_that_is_said() {
     let guide = |start: &str| {
         format!(

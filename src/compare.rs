@@ -518,6 +518,8 @@ mod tests {
         let block = channel(SUMMER, &[30, 45, 45], 80, |at| at % 6 + 1);
         let found = verdict(&moved(&block, HOUR), &block, &["Europe/Paris"]);
         assert!(!found.is_wrong(), "{found:?}");
+        let found = verdict(&moved(&block, 2 * HOUR), &block, &["Africa/Johannesburg"]);
+        assert!(!found.is_wrong(), "{found:?}");
         let news = channel(SUMMER, &[30], 80, |at| if at % 2 == 0 { 1 } else { at + 1 });
         let found = verdict(&moved(&news, 2 * HOUR), &news, &[]);
         assert!(matches!(
