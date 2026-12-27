@@ -49,22 +49,8 @@ pub fn targets(
     playlist: Option<&Playlist>,
 ) -> Result<Targets, Failure> {
     let Some(playlist) = playlist else {
-        let all = guides
-            .channels
-            .iter()
-            .enumerate()
-            .map(|(at, channel)| Target {
-                id: channel.id.clone(),
-                channel: at,
-                shift: 0,
-                names: Vec::new(),
-            });
-        let mut all: Vec<Target> = all.collect();
-        // The programmes come in the order of the channels that are described, so
-        // that the merged guide keeps its order when it is merged again.
-        all.sort_by_key(|target| guides.channels[target.channel].described.is_empty());
         return Ok(Targets {
-            all,
+            all: every_channel(guides),
             ..Targets::default()
         });
     };
@@ -155,6 +141,24 @@ pub fn targets(
         }
     }
     Ok(found)
+}
+
+fn every_channel(guides: &Guides) -> Vec<Target> {
+    let all = guides
+        .channels
+        .iter()
+        .enumerate()
+        .map(|(at, channel)| Target {
+            id: channel.id.clone(),
+            channel: at,
+            shift: 0,
+            names: Vec::new(),
+        });
+    let mut all: Vec<Target> = all.collect();
+    // The programmes come in the order of the channels that are described, so that the
+    // merged guide keeps its order when it is merged again.
+    all.sort_by_key(|target| guides.channels[target.channel].described.is_empty());
+    all
 }
 
 /// A player finds a guide by `tvg-id` or by name, so the channel gets what the
