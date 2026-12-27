@@ -9,7 +9,8 @@ use crate::text::{Decoder, name as shown};
 use crate::xml::{self, MOST_TOKEN, Repairs, Stop, Token, Tokens, plain};
 
 const MOST_DEPTH: usize = 64;
-const MOST_COMMENTS: usize = 1024 * 1024;
+const MOST_COMMENTS: usize = 100;
+const MOST_COMMENT_BYTES: usize = 1024 * 1024;
 /// Places of faults that are remembered. The others are only counted.
 const PLACES: usize = 5;
 
@@ -114,6 +115,8 @@ pub struct Faults {
     pub stray: u64,
     /// Characters that could not be read in the encoding of the file.
     pub unreadable: u64,
+    /// The file defines entities of its own, which are not resolved.
+    pub has_entities: bool,
     /// Channels and programmes that were not complete and were left out.
     pub incomplete: Places,
     /// The line where the file breaks off, and why.
@@ -162,6 +165,7 @@ struct Reader<'a> {
     is_guide: bool,
     has_content: bool,
     comments: usize,
+    comment_bytes: usize,
 }
 
 /// Reads a whole guide into `sink`. `file` is its name for messages.
@@ -174,6 +178,7 @@ pub fn read(file: &str, source: impl Read, sink: &mut dyn Sink) -> Result<Faults
         is_guide: false,
         has_content: false,
         comments: 0,
+        comment_bytes: 0,
     };
     let cut = loop {
         match tokens.read() {
@@ -254,11 +259,15 @@ impl Reader<'_> {
                 self.state = State::Outside;
             }
             Token::Comment(text) if !self.has_content => {
-                self.comments += text.len();
-                if self.comments <= MOST_COMMENTS && is_comment(text) {
+                self.comments += 1;
+                self.comment_bytes += text.len();
+                let is_little =
+                    self.comments <= MOST_COMMENTS && self.comment_bytes <= MOST_COMMENT_BYTES;
+                if is_little && is_comment(text) {
                     self.sink.comment(text);
                 }
             }
+            Token::Doctype(text) => self.faults.has_entities |= text.contains("<!ENTITY"),
             _ if is_outside => {}
             Token::Start {
                 name,
@@ -286,7 +295,7 @@ impl Reader<'_> {
             }
             Token::Text(text) if text.trim_ascii().is_empty() => {}
             Token::Text(_) | Token::CData(_) | Token::End(_) => self.faults.stray += 1,
-            Token::Comment(_) | Token::Instruction(_) | Token::Doctype | Token::Unfinished => {}
+            Token::Comment(_) | Token::Instruction(_) | Token::Unfinished => {}
         }
         Ok(())
     }
@@ -472,7 +481,7 @@ impl Element {
                 }
             }
             Token::Broken(text) => self.broken(text, repairs),
-            Token::Instruction(_) | Token::Doctype | Token::Unfinished => {}
+            Token::Instruction(_) | Token::Doctype(_) | Token::Unfinished => {}
         }
         if self.body.len() > MOST_TOKEN {
             self.is_damaged = true;
@@ -625,6 +634,11 @@ impl Element {
         parts.sort_by_key(|(rank, _)| *rank);
         parts.into_iter().map(|(_, part)| part).collect()
     }
+}
+
+/// The place of a part of a channel in the order of the DTD, last when it is none.
+pub fn channel_rank(name: &str) -> usize {
+    rank(&CHANNEL, name)
 }
 
 fn rank(order: &[&str], name: &str) -> usize {

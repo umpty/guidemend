@@ -10,6 +10,7 @@ use crate::failure::Failure;
 use crate::findings::{Subject, suspicion};
 use crate::names::{Match, Why};
 use crate::playlist::Entry;
+use crate::report::grouped;
 use crate::text::{holds_secret, is_visible, name as shown, quote};
 use crate::time::write_shift;
 
@@ -167,6 +168,7 @@ impl Writer<'_> {
                         .iter()
                         .map(|(channel, proof)| format!("  {}: {proof}", shown(channel))),
                 );
+                comments.extend(self.others(&fix));
                 let ids: Vec<String> = channels.iter().map(|(channel, _)| toml(channel)).collect();
                 let mut lines = vec![
                     "[[times]]".to_owned(),
@@ -318,8 +320,32 @@ impl Writer<'_> {
                     ),
                 })
             }
-            Verdict::Agree(_) | Verdict::TooFew(_) | Verdict::Differ(_) => None,
+            Verdict::Agree(_) | Verdict::TooFew(_) | Verdict::Unclear(_) | Verdict::Differ(_) => {
+                None
+            }
         }
+    }
+
+    /// Says how many channels of a guide that is off could not be compared. They are
+    /// probably off too, and nothing proves it.
+    fn others(&self, fix: &Fix) -> Option<String> {
+        let (guides, check) = (self.subject.guides, self.subject.check);
+        let having = guides.sources[fix.guide].channels - check.states[fix.guide].empty.len();
+        let is_settled = |compared: &&Compared| {
+            let is_clear = matches!(compared.verdict, Verdict::Agree(_) | Verdict::Differ(_));
+            [compared.guide, compared.reference].contains(&fix.guide)
+                && (is_clear || compared.verdict.is_wrong())
+        };
+        let settled = check.compared.iter().filter(is_settled).count();
+        let others = having.checked_sub(settled).filter(|others| *others > 0)?;
+        (!fix.is_unsure).then(|| {
+            format!(
+                "{} more {} could not be compared. Without the line with channels this counts \
+                 for every channel of the guide.",
+                grouped(others as u64),
+                if others == 1 { "channel" } else { "channels" }
+            )
+        })
     }
 
     fn renames(&self) -> Vec<Proposal> {
@@ -329,7 +355,7 @@ impl Writer<'_> {
                 Vec::new()
             } else {
                 vec![format!(
-                    "They have the same name and other programmes than {}:",
+                    "This has the name of {}, and its programmes do not prove that it is the same:",
                     shown(known)
                 )]
             };

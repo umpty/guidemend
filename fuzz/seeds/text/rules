@@ -1,0 +1,4 @@
+[[times]]
+source = "a.xml"
+zone = "Europe/Paris"
+shift = "1h"

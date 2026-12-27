@@ -56,14 +56,15 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 |---|---|---|
 | Start, 99th percentile of 200 runs of `--version` | under 50 ms | `cargo bench` |
 | Memory of `merge` on 200 MB, 500 channels and 14 days | under 100 MB | `cargo bench` |
-| Time for the same | under 10 s | `cargo bench` |
+| Memory of `check` on two of those | under 150 MB | `cargo bench` |
+| Time of `merge` on one of those | under 10 s | `cargo bench` |
 
 ## Entry points
 
 | Input | Defended against |
 |---|---|
 | Arguments | Parsed into types before anything is read |
-| Guides | Read as a stream. No entity is resolved and nothing outside the file is opened. Limits: 2 GB unpacked per file unless `--max-size` says otherwise, 16 MiB for one element, 64 levels of nesting, 10 million programmes, 1 million channels |
+| Guides | Read as a stream. No entity is resolved and nothing outside the file is opened. Limits: 2 GB unpacked per file unless `--max-size` says otherwise, 16 MiB for one element, 64 levels of nesting, 5 million programmes, 200,000 channels |
 | Playlists | The addresses are never kept. A line of more than 1 MiB is refused |
 | Rules | Unknown words, two rules about the same thing and impossible values are refused with their line |
 | Names in any of these, in the output | Characters that cannot be seen are written out, addresses are cut after the host, and values named like a password are hidden |
@@ -71,7 +72,7 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 
 ## Choices
 
-- **A difference between two guides is only certain with titles.** Start times alone fall together by chance on every full hour, so they give a hint and no rule. The numbers (10 programmes, 8 of 10 together, half of the titles, no other difference half as good) are tested with pairs of good guides that have other programmes.
+- **A difference between two guides is only certain with titles.** Start times alone fall together by chance on every full hour, so they give a hint and no rule. The numbers (10 programmes, 8 of 10 together, half of the titles, no other difference half as good) are tested with pairs of good guides that have other programmes. A channel that only has the same name in both guides can be another feed of the same programmes, as channels that repeat a block of films all day are. There a difference needs two other channels with the same one.
 - **Only a finding with a remedy gives exit code 1.** Each has a rule that settles it, so `check --rules` is silent until something new goes wrong. Holes, missing ends and entries without a guide are normal, and are only told.
 - **An entry of the playlist is certain only by the same name.** Spaces, dashes and words such as HD do not count. Numbers, `+1` and regions do, and UHD is asked about, because such a channel often has programmes of its own.
 - **Its own reader for XML.** A parser that follows the rules has to stop at the first fault, and the faults are the reason for this tool. Reading goes on at the next tag instead. The tests compare what it writes with an ordinary parser.

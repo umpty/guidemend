@@ -57,7 +57,7 @@ A rule that is certain is switched on. One that is not, such as that for `One +1
 
 ### When a guide counts as wrong
 
-For every channel that two guides have, the start times and the titles are compared. A difference counts when at least 10 programmes can be compared, 8 of 10 start together once it is taken away, half of those have the same title, and no other difference fits even half as well. A channel that shows the same hour again and again proves nothing, and is left alone.
+For every channel that two guides have, the start times and the titles are compared. A difference counts when at least 10 programmes can be compared, 8 of 10 start together once it is taken away, half of those have the same title, and no other difference fits even half as well. A channel that shows the same hour again and again proves nothing, and is left alone. When at least three channels are off by the same, that also counts for the others that show too little by themselves, or that repeat themselves.
 
 Which of two guides is wrong cannot be seen from that. A guide that states no zone while the other one does is the suspect. Otherwise the rule stays behind its `#` until you name the right one with `--trust second.xml`.
 
@@ -105,6 +105,10 @@ shift = "1h"
 ```
 
 `guidemend help merge` describes each of them. A word that is not known is refused, because a rule that is skipped in silence gives wrong times.
+
+## Speed
+
+A guide of 225 MB with 500 channels and 14 days is merged in 1.9 s with 27 MB of memory, and two of them are compared in 1.8 s with 81 MB, on a Linux worker of GitHub. Median of five runs, by `cargo bench`.
 
 ## Limits
 

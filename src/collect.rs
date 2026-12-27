@@ -1,8 +1,8 @@
 //! Reads all guides into one index. The text of the programmes goes to a file on
 //! the disk, so that a guide of any size fits in memory.
 
-use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -13,8 +13,8 @@ use crate::guide::{self, Faults, Part, Places, Programme, Sink};
 use crate::rules::{Rules, SourceName, Times};
 use crate::time::{self, Reading, Stamp, Unread};
 
-const MOST_PROGRAMMES: usize = 10_000_000;
-const MOST_CHANNELS: usize = 1_000_000;
+const MOST_PROGRAMMES: usize = 5_000_000;
+const MOST_CHANNELS: usize = 200_000;
 const MOST_CHANNEL_BYTES: usize = 256 * 1024 * 1024;
 const LONGEST_TITLE: usize = 120;
 /// How much is read at once from programmes that follow each other.
@@ -81,7 +81,8 @@ pub struct Airing {
 /// Where the text of the programmes goes.
 #[derive(Debug, Clone, Copy)]
 pub enum Keep<'a> {
-    /// Nowhere: only times and titles are wanted.
+    /// Nowhere: only times and titles are wanted. The programmes are then in the order
+    /// of channel, guide and time.
     Titles,
     /// To a file in this directory, which has no name and is gone at the end.
     Text(&'a Path),
@@ -176,8 +177,9 @@ pub fn collect<R: Read>(
         let faults = guide::read(&name.given, open(at)?, &mut collector)?;
         if collector.is_full {
             return Err(Failure::Failed(format!(
-                "{} has more channels than can be read",
-                crate::text::name(&name.given)
+                "{}: the guides have more than {} channels, or too much is said about them",
+                crate::text::name(&name.given),
+                crate::report::grouped(MOST_CHANNELS as u64)
             )));
         }
         let source = collector.source();
@@ -187,6 +189,11 @@ pub fn collect<R: Read>(
         seen_channels.push(std::mem::take(&mut collector.routes).into_keys().collect());
     }
     let mut guides = collector.guides;
+    if matches!(keep, Keep::Titles) {
+        // Each channel of each guide is then one piece, in the order of time.
+        let order = |airing: &Airing| (airing.channel, airing.source, airing.start, airing.at);
+        guides.airings.sort_unstable_by_key(order);
+    }
     guides.unused = unused(rules, names, &seen_channels, &guides.channels);
     guides.text = collector.text.map(Spool::finish).transpose()?;
     Ok(guides)
@@ -195,7 +202,7 @@ pub fn collect<R: Read>(
 fn unused(
     rules: &Rules,
     names: &[SourceName],
-    seen: &[std::collections::HashSet<String>],
+    seen: &[HashSet<String>],
     channels: &[Channel],
 ) -> Vec<String> {
     use crate::text::name as shown;
@@ -234,8 +241,7 @@ fn unused(
             ));
         }
     }
-    let ids: std::collections::HashSet<&str> =
-        channels.iter().map(|channel| channel.id.as_str()).collect();
+    let ids: HashSet<&str> = channels.iter().map(|channel| channel.id.as_str()).collect();
     for prefer in &rules.prefer {
         if !ids.contains(prefer.channel.as_str()) {
             unused.push(format!(
@@ -376,22 +382,21 @@ impl Sink for Collector<'_> {
             known.parts = parts;
             return;
         }
-        let kinds: Vec<String> = known.parts.iter().map(|part| part.name.clone()).collect();
-        for part in parts {
-            let is_new = if part.name == "display-name" {
-                !known.names().any(|name| name == part.text.trim())
+        let is_name = |part: &Part| part.name == "display-name";
+        let mut names: HashSet<String> = known.names().map(str::to_owned).collect();
+        let kinds: HashSet<String> = known.parts.iter().map(|part| part.name.clone()).collect();
+        let is_new = |part: &Part| {
+            if is_name(part) {
+                names.insert(part.text.trim().to_owned())
             } else {
                 !kinds.contains(&part.name)
-            };
-            if is_new {
-                let after = known
-                    .parts
-                    .iter()
-                    .rposition(|other| other.name == part.name);
-                let at = after.map_or(known.parts.len(), |at| at + 1);
-                known.parts.insert(at, part);
             }
-        }
+        };
+        let new: Vec<Part> = parts.into_iter().filter(is_new).collect();
+        known.parts.extend(new);
+        known
+            .parts
+            .sort_by_key(|part| guide::channel_rank(&part.name));
     }
 
     fn programme(&mut self, programme: &Programme) -> Result<(), Failure> {
@@ -406,7 +411,7 @@ impl Sink for Collector<'_> {
             return Ok(());
         };
         if self.guides.airings.len() >= MOST_PROGRAMMES {
-            let most = MOST_PROGRAMMES;
+            let most = crate::report::grouped(MOST_PROGRAMMES as u64);
             return Err(Failure::Failed(format!(
                 "the guides have more than {most} programmes"
             )));
@@ -687,7 +692,7 @@ pub mod tests {
     fn describes_a_channel_once() {
         let found = guides(
             &[
-                "<channel id='1'><display-name>One</display-name><icon src='a'/></channel><channel id='1'><display-name>Uno</display-name></channel>",
+                "<channel id='1'><display-name>One</display-name><icon src='a'/><lcn>1</lcn></channel><channel id='1'><display-name>Uno</display-name></channel>",
                 "<channel id='x'><display-name>One</display-name><display-name>Eins</display-name><icon src='b'/><url>u</url></channel>",
             ],
             "[[rename]]\nsource = 'b.xml'\nchannel = 'x'\nto = '1'",
@@ -706,7 +711,8 @@ pub mod tests {
                 "<display-name>Uno</display-name>",
                 "<display-name>Eins</display-name>",
                 "<icon src=\"a\"/>",
-                "<url>u</url>"
+                "<url>u</url>",
+                "<lcn>1</lcn>"
             ]
         );
         assert_eq!(found.channels[0].described, [0, 0, 1]);

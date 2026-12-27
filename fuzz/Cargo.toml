@@ -1,0 +1,29 @@
+[package]
+name = "guidemend-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+guidemend = { path = ".." }
+libfuzzer-sys = "0.4"
+quick-xml = "0.42"
+
+[[bin]]
+name = "guide"
+path = "fuzz_targets/guide.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text"
+path = "fuzz_targets/text.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

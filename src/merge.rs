@@ -49,18 +49,8 @@ pub fn targets(
     playlist: Option<&Playlist>,
 ) -> Result<Targets, Failure> {
     let Some(playlist) = playlist else {
-        let all = guides
-            .channels
-            .iter()
-            .enumerate()
-            .map(|(at, channel)| Target {
-                id: channel.id.clone(),
-                channel: at,
-                shift: 0,
-                names: Vec::new(),
-            });
         return Ok(Targets {
-            all: all.collect(),
+            all: every_channel(guides),
             ..Targets::default()
         });
     };
@@ -86,6 +76,13 @@ pub fn targets(
             Some(at) => {
                 used.insert(*at);
                 let link = &rules.playlist[*at];
+                if link.shift != 0 && entry.shift != 0 {
+                    found.unused.push(format!(
+                        "[[playlist]] for {}: the playlist has a tvg-shift for it too, so a player \
+                         that reads that moves it twice",
+                        quote(&link.entry)
+                    ));
+                }
                 if let Some(channel) = ids.get(link.channel.as_str()) {
                     vec![linked(entry, link, *channel)]
                 } else {
@@ -144,6 +141,24 @@ pub fn targets(
         }
     }
     Ok(found)
+}
+
+fn every_channel(guides: &Guides) -> Vec<Target> {
+    let all = guides
+        .channels
+        .iter()
+        .enumerate()
+        .map(|(at, channel)| Target {
+            id: channel.id.clone(),
+            channel: at,
+            shift: 0,
+            names: Vec::new(),
+        });
+    let mut all: Vec<Target> = all.collect();
+    // The programmes come in the order of the channels that are described, so that the
+    // merged guide keeps its order when it is merged again.
+    all.sort_by_key(|target| guides.channels[target.channel].described.is_empty());
+    all
 }
 
 /// A player finds a guide by `tvg-id` or by name, so the channel gets what the
@@ -290,23 +305,33 @@ pub fn without_repeats(airings: &[Airing], list: &[usize]) -> Vec<usize> {
     own
 }
 
-/// From when to when each programme lasts. One without an end lasts until the next.
-pub fn spans(airings: &[Airing], list: &[usize]) -> Vec<(i64, i64)> {
-    let mut spans = Vec::with_capacity(list.len());
+/// For each programme, when the first one starts that starts later.
+fn next_starts(airings: &[Airing], list: &[usize]) -> Vec<Option<i64>> {
+    let mut starts = Vec::with_capacity(list.len());
     let mut next: Option<i64> = None;
     let mut following: Option<i64> = None;
     for at in list.iter().rev() {
-        let airing = &airings[*at];
-        if following != Some(airing.start) {
+        let start = airings[*at].start;
+        if following != Some(start) {
             next = following;
-            following = Some(airing.start);
+            following = Some(start);
         }
+        starts.push(next);
+    }
+    starts.reverse();
+    starts
+}
+
+/// From when to when each programme lasts. One without an end lasts until the next.
+fn spans(airings: &[Airing], list: &[usize]) -> Vec<(i64, i64)> {
+    let span = |(at, next): (&usize, Option<i64>)| {
+        let airing = &airings[*at];
         let open = next.filter(|next| next - airing.start <= LONGEST_OPEN);
         let end = airing.stop.or(open).unwrap_or(airing.start);
-        spans.push((airing.start, end.max(airing.start)));
-    }
-    spans.reverse();
-    spans
+        (airing.start, end.max(airing.start))
+    };
+    let nexts = next_starts(airings, list);
+    list.iter().zip(nexts).map(span).collect()
 }
 
 /// The times for which there is a programme already, in order and apart.
@@ -374,12 +399,9 @@ pub fn write(
     for target in targets {
         let list = &selection.of_channel[target.channel];
         let id = escape(&target.id);
-        for (place, at) in list.iter().enumerate() {
+        let next_starts = next_starts(&guides.airings, list);
+        for (at, next) in list.iter().zip(next_starts) {
             let airing = &guides.airings[*at];
-            let next = list[place + 1..]
-                .iter()
-                .map(|at| guides.airings[*at].start)
-                .find(|start| *start > airing.start);
             let mut stop = None;
             // An end that is no later than the start is none.
             match (airing.stop.filter(|stop| *stop > airing.start), next) {
@@ -677,6 +699,17 @@ mod tests {
     }
 
     #[test]
+    fn warns_when_a_channel_would_be_moved_twice() {
+        let guide = programme("a", "1000", "1100", "x");
+        let rules = "[[playlist]]\nentry = 'One'\nchannel = 'a'\nshift = '1h'";
+        for (shift, warnings) in [("", 0), (" tvg-shift=\"1\"", 1)] {
+            let list = format!("#EXTINF:0{shift},One");
+            let (.., targets) = merge(&[&guide], rules, Some(&list));
+            assert_eq!(targets.unused.len(), warnings, "{:?}", targets.unused);
+        }
+    }
+
+    #[test]
     fn refuses_two_guides_for_one_identifier() {
         let guide = "<channel id='a'/><channel id='b'/>";
         let rules_text = "[[playlist]]\nentry = 'One'\nchannel = 'a'\n[[playlist]]\nentry = 'Two'\nchannel = 'b'";
@@ -731,6 +764,53 @@ mod tests {
             ((10, 10), true),
         ] {
             assert_eq!(covered.touches(span), is_covered, "{span:?}");
+        }
+    }
+
+    /// Reads what was written with an ordinary parser, which stops at any fault.
+    fn assert_strict(xml: &str) {
+        use quick_xml::events::Event;
+        let mut reader = quick_xml::Reader::from_str(xml);
+        let mut depth = 0;
+        loop {
+            match reader
+                .read_event()
+                .unwrap_or_else(|error| panic!("{error}\n{xml}"))
+            {
+                Event::Start(tag) => {
+                    depth += 1;
+                    assert!(tag.attributes().all(|attribute| attribute.is_ok()), "{xml}");
+                }
+                Event::Empty(tag) => assert!(tag.attributes().all(|attribute| attribute.is_ok())),
+                Event::End(_) => depth -= 1,
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        assert_eq!(depth, 0, "{xml}");
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1000))]
+        #[test]
+        fn whatever_comes_in_a_strict_parser_reads_what_goes_out(
+            pieces in proptest::collection::vec(proptest::sample::select(vec![
+                "<programme start='202612251000' channel='a'>", "</programme>", "<channel id=\"a\">",
+                "</channel>", "<title>", "</title>", "<title lang=nl>", "<desc", ">", "<", "/>",
+                "<br>", "</b>", "<b x='1\" y=\"2'>", "text", " & ", "&amp;", "&nbsp;", "&#0;",
+                "&#x41;", "&x;", "]]>", "<![CDATA[", "<!--", "-->", "--", "<?x", "?>", "\u{1}",
+                "\u{e9}", "\u{ffff}", "'", "\"", "\n", "<new/>", "<x:y z='&'/>", "<credits>",
+                "<actor role='x'>", "</actor>", "</credits>", "<icon src='a'/>", "stop='x'", "</tv>",
+                "<tv a='1'>", "<tv xmlns:x='u'>", "<display-name>", "</display-name>", "<more>",
+            ]), 0..40)
+        ) {
+            let inner = pieces.concat();
+            let (once, ..) = merge(&[&inner], "", None);
+            assert_strict(&once);
+            let again = once.split_once(">\n<tv").unwrap().1;
+            let inside = again.split_once(">\n").unwrap().1.strip_suffix("</tv>\n").unwrap();
+            let (twice, ..) = merge(&[inside], "", None);
+            proptest::prop_assert!(twice.ends_with(&format!(">\n{inside}</tv>\n")), "{}\n{}", once, twice);
         }
     }
 }

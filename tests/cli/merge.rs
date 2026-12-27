@@ -150,6 +150,46 @@ fn names_what_is_missing_also_when_quiet() {
 }
 
 #[test]
+fn characters_that_cannot_be_read_are_counted() {
+    let guide = b"<?xml version='1.0' encoding='Shift_JIS'?><tv><programme start='202612251000' channel='a'><title>a\xff</title></programme></tv>";
+    let place = Place::new(&[("a.xml", guide)]);
+    let answer = place.run(&["merge", "a.xml"]);
+    assert_eq!(answer.code, Some(3));
+    assert!(
+        answer
+            .err
+            .contains("lost 1 character that its encoding does not have"),
+        "{}",
+        answer.err
+    );
+}
+
+#[test]
+fn entities_are_never_resolved_and_that_is_said() {
+    let guide = |start: &str| {
+        format!(
+            "{start}<tv><programme start='202612251000' channel='a'><title>&b;</title></programme></tv>"
+        )
+    };
+    for (start, code) in [
+        ("<!DOCTYPE tv [<!ENTITY a 'ha'><!ENTITY b '&a;&a;'>]>", 3),
+        ("<!DOCTYPE tv [<!ENTITY b SYSTEM 'a.xml'>]>", 3),
+        ("", 0),
+    ] {
+        let place = Place::new(&[("a.xml", guide(start).as_bytes())]);
+        let answer = place.run(&["merge", "a.xml"]);
+        assert_eq!(answer.code, Some(code), "{}", answer.err);
+        assert!(answer.out.contains("<title>&amp;b;</title>"));
+        assert_eq!(
+            answer
+                .err
+                .contains("defines entities, which are not resolved: 1 of them is there by name"),
+            code == 3
+        );
+    }
+}
+
+#[test]
 fn failing_leaves_the_old_guide() {
     let place = two();
     for (name, content) in [
@@ -170,6 +210,16 @@ fn failing_leaves_the_old_guide() {
             "page.xml: it has no <tv> element",
         ),
         (&["a.xml", "gone.xml"], 1, "gone.xml cannot be read: "),
+        (
+            &["a.xml", "--rules", "out.xml"],
+            2,
+            "--output would replace the file of --rules",
+        ),
+        (
+            &["a.xml", "--list", "./out.xml"],
+            2,
+            "--output would replace the file of --list",
+        ),
         (&["packed.xml.xz"], 1, "packed.xml.xz is packed with xz"),
         (
             &["a.xml", "--max-size", "50"],

@@ -14,6 +14,9 @@ use crate::text::Decoder;
 /// The longest token that is read, far above any description.
 pub const MOST_TOKEN: usize = 16 * 1024 * 1024;
 
+/// The DTD has at most ten in one tag.
+const MOST_ATTRIBUTES: usize = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token<'a> {
     Text(&'a str),
@@ -26,7 +29,8 @@ pub enum Token<'a> {
     End(&'a str),
     Comment(&'a str),
     Instruction(&'a str),
-    Doctype,
+    /// The declaration of the document type, with what it defines itself.
+    Doctype(&'a str),
     /// A `<` that starts no tag, or a tag that has no end before the next one.
     Broken(&'a str),
     /// What the file ends in the middle of.
@@ -209,7 +213,7 @@ fn token(shape: Shape, text: &str) -> Token<'_> {
         Shape::CData => Token::CData(inner(9, 3)),
         Shape::Comment => Token::Comment(inner(4, 3)),
         Shape::Instruction => Token::Instruction(inner(2, 2)),
-        Shape::Doctype => Token::Doctype,
+        Shape::Doctype => Token::Doctype(text),
         Shape::Broken => Token::Broken(text),
         Shape::Unfinished => Token::Unfinished,
         Shape::End => match inner(2, 1).trim_end() {
@@ -461,6 +465,9 @@ pub fn attributes<'a>(raw: &'a str, repairs: &mut Repairs) -> Option<Vec<(&'a st
             }
         }
         .trim_ascii_start();
+        if found.len() == MOST_ATTRIBUTES {
+            return None;
+        }
         if found.iter().any(|(known, _)| *known == name) {
             repairs.tags += 1;
         } else {
@@ -539,7 +546,7 @@ mod tests {
             all(source),
             [
                 "Instruction(\"xml\")",
-                "Doctype",
+                "Doctype(\"<!DOCTYPE tv [<!ENTITY a '>'> <!-- ' --> <?x ' ?>]>\")",
                 "Start { name: \"tv\", attributes: \" a=\\\"x>y\\\"\", is_empty: false }",
                 "Start { name: \"b\", attributes: \"\", is_empty: true }",
                 "CData(\"<c>\")",
@@ -643,6 +650,11 @@ mod tests {
             read("a=1 b a='2'"),
             Some(vec![("a", "1".into()), ("b", String::new())])
         );
+        let many = (0..=MOST_ATTRIBUTES)
+            .map(|at| format!(" a{at}='1'"))
+            .collect::<Vec<_>>()
+            .concat();
+        assert_eq!(read(&many), None);
         assert_eq!(read("=1"), None);
         assert_eq!(read("a='1"), None);
         assert_eq!((repairs.tags, repairs.escaped), (3, 1));
