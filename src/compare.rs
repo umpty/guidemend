@@ -20,6 +20,11 @@ const TOLERANCE: i64 = 2 * MINUTE;
 /// of the place where it is used.
 const STEP: i64 = 15 * MINUTE;
 const FURTHEST: i64 = 15 * HOUR;
+/// Clocks that were mixed up differ by a multiple of this. Anything else is more
+/// likely another showing of the same programmes.
+const CLOCK_STEP: i64 = 30 * MINUTE;
+/// How many programmes are enough when other channels already prove the difference.
+const FEWEST_WITH_OTHERS: u32 = 3;
 /// Limits on the work for one channel with very many programmes.
 const MOST_COMPARED: usize = 2000;
 const MOST_VOTERS: usize = 400;
@@ -72,6 +77,8 @@ pub enum Verdict {
     /// Probably later by so many seconds, by start times only or with others that
     /// fit too.
     Perhaps(i64, Evidence),
+    /// Start at the same times, which are those of every channel, with other titles.
+    Unclear(Evidence),
     /// The programmes are not the same ones.
     Differ(Evidence),
 }
@@ -82,6 +89,31 @@ impl Verdict {
         matches!(self, Self::Later(..) | Self::Local { .. } | Self::Mixed(..))
     }
 
+    /// Whether the programmes speak against it being the same channel.
+    pub fn contradicts(&self) -> bool {
+        match self {
+            Self::Differ(_) | Self::Unclear(_) | Self::Perhaps(..) => true,
+            Self::TooFew(few) => few.compared >= FEWEST_WITH_OTHERS && few.alike * 2 < few.compared,
+            Self::Agree(_) | Self::Later(..) | Self::Local { .. } | Self::Mixed(..) => false,
+        }
+    }
+
+    /// The same explanation, on other evidence.
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Later(one, _), Self::Later(other, _)) => one == other,
+            (
+                Self::Local { side, zone, .. },
+                Self::Local {
+                    side: other_side,
+                    zone: other_zone,
+                    ..
+                },
+            ) => side == other_side && zone == other_zone,
+            _ => false,
+        }
+    }
+
     pub fn evidence(&self) -> Evidence {
         match self {
             Self::TooFew(evidence)
@@ -90,6 +122,7 @@ impl Verdict {
             | Self::Local { evidence, .. }
             | Self::Mixed(_, evidence)
             | Self::Perhaps(_, evidence)
+            | Self::Unclear(evidence)
             | Self::Differ(evidence) => *evidence,
         }
     }
@@ -159,22 +192,62 @@ pub fn compare(
         && evidence.fits()
         && shift != 0
     {
-        return if written.is_only(shift, evidence) {
+        return if shift % CLOCK_STEP == 0 && written.is_only(shift, evidence) {
             Verdict::Later(-shift, evidence)
         } else {
             Verdict::Perhaps(-shift, evidence)
         };
     }
-    if now.starts_fit() {
-        return Verdict::Agree(now);
-    }
-    if let Some((shift, evidence)) = written.by_starts() {
-        return Verdict::Perhaps(-shift, evidence);
+    match written.by_starts() {
+        Some((0, evidence)) => return Verdict::Agree(evidence),
+        _ if now.starts_fit() => return Verdict::Unclear(now),
+        Some((shift, evidence)) => return Verdict::Perhaps(-shift, evidence),
+        None => {}
     }
     if now.compared < FEWEST {
         return Verdict::TooFew(now);
     }
     Verdict::Differ(now)
+}
+
+/// Whether an explanation that other channels of the same two guides prove holds for
+/// this one too. It takes less for that, because it does not stand alone.
+pub fn confirm(
+    this: &[Airing],
+    reference: &[Airing],
+    titles: &[String],
+    zones: &[Zone],
+    proven: &Verdict,
+) -> Option<Verdict> {
+    let mut comparison = Comparison {
+        this: shows(this),
+        reference: shows(reference),
+        titles,
+    };
+    let shift = match proven {
+        Verdict::Later(seconds, _) => -seconds,
+        Verdict::Local { side, zone, .. } => {
+            let zone = zones.iter().find(|known| known.name == *zone)?;
+            match side {
+                Side::This => comparison.this = shows(&in_zone(this, zone)),
+                Side::Reference => comparison.reference = shows(&in_zone(reference, zone)),
+            }
+            0
+        }
+        _ => return None,
+    };
+    let evidence = comparison.at(shift);
+    let holds = evidence.compared >= FEWEST_WITH_OTHERS
+        && evidence.together * 100 >= evidence.compared * MOST_PART
+        && evidence.alike * 2 >= evidence.together;
+    holds.then(|| match proven {
+        Verdict::Local { side, zone, .. } => Verdict::Local {
+            side: *side,
+            zone: zone.clone(),
+            evidence,
+        },
+        _ => Verdict::Later(-shift, evidence),
+    })
 }
 
 /// Two differences of which one is an hour more than the other, and that explain the
@@ -407,7 +480,7 @@ mod tests {
     #[test]
     fn finds_the_difference_and_its_direction() {
         let one = channel(SUMMER, &LENGTHS, 60, |at| at + 1);
-        for minutes in [60, -60, 120, 330, -300, 45, 840] {
+        for minutes in [60, -60, 120, 330, -300, 90, 840] {
             let found = verdict(&moved(&one, minutes * MINUTE), &one, &[]);
             let Verdict::Later(seconds, evidence) = found else {
                 panic!("{minutes} {found:?}")
@@ -441,7 +514,7 @@ mod tests {
     fn a_channel_that_repeats_itself_proves_nothing() {
         let hourly = channel(SUMMER, &[60], 80, |_| 1);
         let found = verdict(&moved(&hourly, HOUR), &hourly, &["Europe/Paris"]);
-        assert!(matches!(found, Verdict::Agree(_)), "{found:?}");
+        assert!(!found.is_wrong(), "{found:?}");
         let block = channel(SUMMER, &[30, 45, 45], 80, |at| at % 6 + 1);
         let found = verdict(&moved(&block, HOUR), &block, &["Europe/Paris"]);
         assert!(!found.is_wrong(), "{found:?}");
@@ -451,6 +524,40 @@ mod tests {
             found,
             Verdict::Later(7200, _) | Verdict::Agree(_) | Verdict::Perhaps(..)
         ));
+    }
+
+    #[test]
+    fn no_clock_is_off_by_three_quarters_of_an_hour() {
+        let one = channel(SUMMER, &LENGTHS, 60, |at| at + 1);
+        for minutes in [45, 435] {
+            let found = verdict(&moved(&one, minutes * MINUTE), &one, &[]);
+            assert!(matches!(found, Verdict::Perhaps(..)), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_channel_on_every_hour_with_other_titles_is_unclear() {
+        let one = channel(SUMMER, &[60], 40, |at| at + 1);
+        let other = channel(SUMMER, &[60], 40, |at| at + 200);
+        assert!(matches!(verdict(&one, &other, &[]), Verdict::Unclear(_)));
+    }
+
+    #[test]
+    fn other_channels_can_prove_what_few_programmes_cannot() {
+        let one = channel(SUMMER, &LENGTHS, 5, |at| at + 1);
+        let later = moved(&one, HOUR);
+        let proven = Verdict::Later(HOUR, Evidence::default());
+        let holds = |this: &[Airing], proven: &Verdict| {
+            confirm(this, &one, &titles(), &[], proven).is_some_and(|found| found.is_wrong())
+        };
+        assert!(holds(&later, &proven));
+        assert!(!holds(&one, &proven));
+        assert!(!holds(&later[..2], &proven));
+        assert!(!holds(
+            &later,
+            &Verdict::Later(2 * HOUR, Evidence::default())
+        ));
+        assert!(!holds(&later, &Verdict::Agree(Evidence::default())));
     }
 
     #[test]

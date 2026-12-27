@@ -50,7 +50,8 @@ what is only useful to know.
 A second guide shows whether the times are right. For each channel that both have,
 the start times and titles are compared. A difference counts when at least 10
 programmes can be compared, 8 of 10 start together once it is taken away, half of
-those have the same title, and no other difference fits even half as well. Which
+those have the same title, and no other difference fits even half as well. When
+three channels are off by the same, 3 programmes are enough for the others. Which
 of the two guides is wrong cannot be seen from that. --trust names the right one.
 
 A guide in local time is found when its clock is that of --zone, or without it of
@@ -65,8 +66,8 @@ With --rules the guides are checked as merge would read them.
                        reversed, repeated
   times                for each channel in two guides: guide, channel, reference,
                        reference_channel, result (agrees, later, zone, mixed,
-                       perhaps, too-few or other-programmes), minutes_later, zone,
-                       zone_of, compared, together, alike
+                       perhaps, too-few, other-titles or other-programmes),
+                       minutes_later, zone, zone_of, compared, together, alike
   names                channels with another identifier in an earlier guide: guide,
                        channel, is, sure
   playlist             for each entry: entry, tvg_id, result (linked, sure, perhaps
@@ -525,6 +526,17 @@ fn run_merge(merge: &Merge) -> Result<ExitCode, Failure> {
         let message = "a guide is not for a screen. --output names the file to write";
         return Err(Failure::Usage(message.to_owned()));
     }
+    for (option, path) in [("--list", &reading.list), ("--rules", &reading.rules)] {
+        if path
+            .as_deref()
+            .zip(merge.output.as_deref())
+            .is_some_and(|(one, other)| are_one(one, other))
+        {
+            return Err(Failure::Usage(format!(
+                "--output would replace the file of {option}"
+            )));
+        }
+    }
     let given = reading.given()?;
     let output = Output::open(merge.output.as_deref())?;
     let mut guides = reading.collect(&given, Keep::Text(output.directory()))?;
@@ -554,6 +566,11 @@ fn run_merge(merge: &Merge) -> Result<ExitCode, Failure> {
     };
     guides.unused.append(&mut targets.unused);
     report_merge(merge, &given, &guides, &targets, &summary)
+}
+
+fn are_one(one: &Path, other: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().ok();
+    one != Path::new("-") && (one == other || real(one).is_some_and(|one| real(other) == Some(one)))
 }
 
 fn report_merge(

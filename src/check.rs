@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::collect::{Airing, Guides};
-use crate::compare::{Side, Verdict, compare};
+use crate::compare::{Side, Verdict, compare, confirm};
 use crate::merge::{self, without_repeats};
 use crate::names::{Index, Known, Match};
 use crate::playlist::Playlist;
@@ -13,6 +13,9 @@ use crate::time::{MINUTE, Zone};
 
 /// A time without a programme that is worth a note.
 pub const LONG_GAP: i64 = 30 * MINUTE;
+
+/// How many channels have to be off by the same to support the others.
+const CHANNELS_THAT_PROVE: usize = 3;
 
 /// What one guide has, by the numbers of its channels.
 #[derive(Debug, Default)]
@@ -96,6 +99,7 @@ pub fn check(
     let same = same_channels(guides, &known, &order);
     let mut compared = compare_all(guides, &lists, &order, &same, options);
     compared.sort_by_key(|compared| (compared.guide, compared.channel));
+    weigh_together(guides, &lists, options, &mut compared);
     let twins = twins(guides, &same, &compared);
     Check {
         states: states(guides, &lists),
@@ -172,10 +176,79 @@ fn compare_all(
     all
 }
 
+/// Lets the channels of two guides support each other. A difference that at least
+/// three channels prove also counts for those that prove too little alone. One that a
+/// single channel shows, and that is only the same by name, can be another feed.
+fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [Compared]) {
+    for pair in all.chunk_by_mut(|one, other| one.guide == other.guide) {
+        let mut references: Vec<usize> = pair.iter().map(|compared| compared.reference).collect();
+        references.sort_unstable();
+        references.dedup();
+        for reference in references {
+            let proven = proven(pair, reference);
+            for compared in pair
+                .iter_mut()
+                .filter(|compared| compared.reference == reference)
+            {
+                let is_twin = compared.channel != compared.reference_channel;
+                match (&compared.verdict, &proven) {
+                    (
+                        Verdict::Perhaps(..)
+                        | Verdict::Unclear(_)
+                        | Verdict::TooFew(_)
+                        | Verdict::Mixed(..),
+                        Some(proven),
+                    ) => {
+                        let found = confirm(
+                            &lists[&(compared.channel, compared.guide)],
+                            &lists[&(compared.reference_channel, reference)],
+                            &guides.titles,
+                            options.zones,
+                            proven,
+                        );
+                        if let Some(found) = found {
+                            compared.verdict = found;
+                        }
+                    }
+                    (Verdict::Later(seconds, evidence), None) if is_twin => {
+                        compared.verdict = Verdict::Perhaps(*seconds, *evidence);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// The one explanation that nearly all channels give that can be compared.
+fn proven(pair: &[Compared], reference: usize) -> Option<Verdict> {
+    let mut votes: Vec<(&Verdict, usize)> = Vec::new();
+    let mut certain = 0;
+    for compared in pair
+        .iter()
+        .filter(|compared| compared.reference == reference)
+    {
+        let verdict = &compared.verdict;
+        certain += usize::from(verdict.is_wrong() || matches!(verdict, Verdict::Agree(_)));
+        if !matches!(verdict, Verdict::Later(..) | Verdict::Local { .. }) {
+            continue;
+        }
+        match votes
+            .iter_mut()
+            .find(|(known, _)| known.is_same_as(verdict))
+        {
+            Some((_, votes)) => *votes += 1,
+            None => votes.push((verdict, 1)),
+        }
+    }
+    let (verdict, votes) = votes.into_iter().max_by_key(|(_, votes)| *votes)?;
+    (votes >= CHANNELS_THAT_PROVE && votes * 10 >= certain * 8).then(|| verdict.clone())
+}
+
 fn twins(guides: &Guides, same: &HashMap<usize, usize>, compared: &[Compared]) -> Vec<Twin> {
     let other = compared
         .iter()
-        .filter(|compared| matches!(compared.verdict, Verdict::Differ(_)))
+        .filter(|compared| compared.verdict.contradicts())
         .map(|compared| compared.channel);
     let other: HashSet<usize> = other.collect();
     let mut twins: Vec<Twin> = having(guides)
@@ -499,5 +572,70 @@ mod tests {
             };
             assert_eq!((compared.guide, compared.reference, seconds), expected);
         }
+    }
+
+    /// Programmes of 20 to 60 minutes from `hour` on, that no other channel has.
+    fn day(channel: &str, hour: u32, count: usize) -> String {
+        let seed = channel
+            .bytes()
+            .fold(0, |sum, byte| sum * 7 + usize::from(byte));
+        let mut minute = hour * 60;
+        let mut xml = String::new();
+        for at in 0..count {
+            let start = format!("{:02}{:02}", minute / 60, minute % 60);
+            xml += &format!(
+                "<programme start='20261225{start} +0000' channel='{channel}'><title>{} {at}</title></programme>",
+                &channel[..1]
+            );
+            minute += [20, 35, 25, 50, 40, 60, 30][(seed + at * at) % 7];
+        }
+        xml
+    }
+
+    fn verdicts(a: &str, b: &str) -> Vec<Verdict> {
+        let guides = guides(&[a, b], "", false);
+        let found = check(&guides, &Rules::default(), None, &PLAIN);
+        found
+            .compared
+            .into_iter()
+            .map(|compared| compared.verdict)
+            .collect()
+    }
+
+    #[test]
+    fn channels_support_each_other() {
+        let all = |hour: u32| -> String {
+            [("a", 15), ("b", 15), ("c", 15), ("d", 5)]
+                .map(|(channel, count)| day(channel, hour, count))
+                .concat()
+        };
+        let found = verdicts(&all(2), &all(3));
+        assert!(
+            found
+                .iter()
+                .all(|verdict| matches!(verdict, Verdict::Later(HOUR, _))),
+            "{found:?}"
+        );
+        let one = |hour: u32| day("a", hour, 15) + &day("d", hour, 5);
+        let found = verdicts(&one(2), &one(3));
+        assert!(
+            matches!(found[..], [Verdict::Later(HOUR, _), Verdict::TooFew(_)]),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn a_channel_with_only_the_same_name_can_be_another_feed() {
+        let a = channel("a1", "Loop") + &day("a1", 2, 15);
+        let b = channel("a2", "LOOP HD") + &day("a1", 5, 15).replace("'a1'", "'a2'");
+        let guides = guides(&[&a, &b], "", false);
+        let found = check(&guides, &Rules::default(), None, &PLAIN);
+        assert!(
+            matches!(found.compared[0].verdict, Verdict::Perhaps(..)),
+            "{:?}",
+            found.compared
+        );
+        assert!(!found.twins[0].is_sure);
+        assert_eq!(found.findings(&Rules::default()), 0);
     }
 }

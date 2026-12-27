@@ -170,6 +170,16 @@ fn failing_leaves_the_old_guide() {
             "page.xml: it has no <tv> element",
         ),
         (&["a.xml", "gone.xml"], 1, "gone.xml cannot be read: "),
+        (
+            &["a.xml", "--rules", "out.xml"],
+            2,
+            "--output would replace the file of --rules",
+        ),
+        (
+            &["a.xml", "--list", "./out.xml"],
+            2,
+            "--output would replace the file of --list",
+        ),
         (&["packed.xml.xz"], 1, "packed.xml.xz is packed with xz"),
         (
             &["a.xml", "--max-size", "50"],

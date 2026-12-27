@@ -14,6 +14,9 @@ use crate::text::Decoder;
 /// The longest token that is read, far above any description.
 pub const MOST_TOKEN: usize = 16 * 1024 * 1024;
 
+/// The DTD has at most ten in one tag.
+const MOST_ATTRIBUTES: usize = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token<'a> {
     Text(&'a str),
@@ -461,6 +464,9 @@ pub fn attributes<'a>(raw: &'a str, repairs: &mut Repairs) -> Option<Vec<(&'a st
             }
         }
         .trim_ascii_start();
+        if found.len() == MOST_ATTRIBUTES {
+            return None;
+        }
         if found.iter().any(|(known, _)| *known == name) {
             repairs.tags += 1;
         } else {
@@ -643,6 +649,10 @@ mod tests {
             read("a=1 b a='2'"),
             Some(vec![("a", "1".into()), ("b", String::new())])
         );
+        let many: String = (0..=MOST_ATTRIBUTES)
+            .map(|at| format!(" a{at}='1'"))
+            .collect();
+        assert_eq!(read(&many), None);
         assert_eq!(read("=1"), None);
         assert_eq!(read("a='1"), None);
         assert_eq!((repairs.tags, repairs.escaped), (3, 1));

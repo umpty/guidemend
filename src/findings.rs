@@ -14,6 +14,9 @@ use crate::rules::Rules;
 use crate::text::{name as shown, quote, show};
 use crate::time::{MINUTE, day, write_shift};
 
+/// How many lines there are at most about names, unless all are asked for.
+const MOST_ROWS: usize = 12;
+
 /// Everything that the words are about.
 pub struct Subject<'a> {
     pub guides: &'a Guides,
@@ -244,6 +247,9 @@ fn describe(subject: &Subject, compared: &Compared) -> String {
         Verdict::TooFew(_) => {
             format!("{this} has too few programmes at the same time as {reference}")
         }
+        Verdict::Unclear(_) => {
+            format!("{this} starts programmes at the same times as {reference}, with other titles")
+        }
         Verdict::Differ(_) => format!("{this} has other programmes than {reference}"),
     }
 }
@@ -280,39 +286,43 @@ fn than(seconds: i64) -> String {
 }
 
 fn names(subject: &Subject, style: Style, found: &mut Table, notes: &mut Table) {
+    let (mut sure, mut unsure) = (Vec::new(), Vec::new());
     for twin in &subject.check.twins {
         let (guide, known) = (subject.guide(twin.guide), subject.id(twin.known));
         let channel = subject.id(twin.channel);
         if twin.is_sure {
-            found.row("names", format!("{channel} in {guide} is {known}"));
+            sure.push(format!("{channel} in {guide} is {known}"));
         } else {
-            notes.row(
-                "names",
-                format!("{channel} in {guide} has the name of {known} and other programmes"),
-            );
+            unsure.push(format!(
+                "{channel} in {guide} has the name of {known}, and its programmes do not prove that it is the same"
+            ));
         }
     }
-    let Some((list, playlist)) = subject.playlist else {
-        return;
-    };
-    let mut linked = 0;
-    let mut without = Vec::new();
-    for (entry, meant) in playlist.entries.iter().zip(&subject.check.entries) {
+    let (mut linked, mut without) = (0, Vec::new());
+    let entries = subject
+        .playlist
+        .map_or(&[][..], |(_, playlist)| &playlist.entries);
+    for (entry, meant) in entries.iter().zip(&subject.check.entries) {
         let label = quote(entry.label());
         match meant {
             Match::Linked(_) => linked += 1,
             Match::None => without.push(label),
             Match::Suggested(channel, why) => {
                 let words = suspicion(entry, &subject.id(*channel), *why);
-                if why.is_sure() {
-                    &mut *found
+                let list = if why.is_sure() {
+                    &mut sure
                 } else {
-                    &mut *notes
-                }
-                .row("names", format!("{label} {words}"));
+                    &mut unsure
+                };
+                list.push(format!("{label} {words}"));
             }
         }
     }
+    rows("names", sure, style, found);
+    rows("names", unsure, style, notes);
+    let Some((list, playlist)) = subject.playlist else {
+        return;
+    };
     let all = grouped(playlist.entries.len() as u64);
     notes.row(
         list,
@@ -347,6 +357,21 @@ fn names(subject: &Subject, style: Style, found: &mut Table, notes: &mut Table) 
                 some(&shifted, style.is_verbose)
             ),
         );
+    }
+}
+
+/// One line for each, or for the first few and how many more there are.
+fn rows(name: &str, mut lines: Vec<String>, style: Style, table: &mut Table) {
+    let more = lines.len().saturating_sub(MOST_ROWS);
+    if more > 1 && !style.is_verbose {
+        lines.truncate(MOST_ROWS);
+        lines.push(format!(
+            "and {} more, which --verbose names",
+            grouped(more as u64)
+        ));
+    }
+    for line in lines {
+        table.row(name, line);
     }
 }
 
@@ -517,6 +542,7 @@ impl Subject<'_> {
                 "perhaps"
             }
             Verdict::TooFew(_) => "too-few",
+            Verdict::Unclear(_) => "other-titles",
             Verdict::Differ(_) => "other-programmes",
         };
         let evidence = compared.verdict.evidence();
@@ -564,6 +590,217 @@ impl Subject<'_> {
             }),
             minutes_later,
             player_minutes: entry.shift / MINUTE,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::{self, Options, Twin};
+    use crate::collect::tests::guides;
+    use crate::compare::Evidence;
+    use crate::playlist;
+    use crate::propose::propose;
+    use crate::time::HOUR;
+
+    const EVIDENCE: Evidence = Evidence {
+        compared: 20,
+        together: 18,
+        alike: 17,
+    };
+
+    fn verdicts() -> Vec<Verdict> {
+        let local = |side| Verdict::Local {
+            side,
+            zone: "Europe/Paris".to_owned(),
+            evidence: EVIDENCE,
+        };
+        vec![
+            Verdict::TooFew(EVIDENCE),
+            Verdict::Agree(EVIDENCE),
+            Verdict::Later(HOUR, EVIDENCE),
+            local(Side::This),
+            local(Side::Reference),
+            Verdict::Mixed([(HOUR, 9), (2 * HOUR, 8)], EVIDENCE),
+            Verdict::Perhaps(-90 * MINUTE, EVIDENCE),
+            Verdict::Unclear(EVIDENCE),
+            Verdict::Differ(EVIDENCE),
+        ]
+    }
+
+    /// What is said and proposed about one channel, when nothing else is known.
+    fn told(verdict: Verdict, trusted: Option<usize>) -> (String, String, String) {
+        let guides = guides(
+            &[
+                "<programme start='202612251000 +0000' channel='1'/>",
+                "<programme start='202612251000 +0000' channel='1'/>",
+            ],
+            "",
+            false,
+        );
+        let options = Options {
+            zones: &[],
+            trusted,
+        };
+        let rules = Rules::default();
+        let mut found = check::check(&guides, &rules, None, &options);
+        found.compared[0].verdict = verdict;
+        found.twins.push(Twin {
+            channel: 0,
+            guide: 1,
+            known: 0,
+            is_sure: false,
+        });
+        let subject = Subject {
+            guides: &guides,
+            check: &found,
+            rules: &rules,
+            playlist: None,
+        };
+        let style = Style {
+            is_quiet: false,
+            is_verbose: false,
+        };
+        let json = serde_json::to_string(&json(&subject, Vec::new(), Vec::new())).unwrap();
+        (
+            words(&subject, style),
+            json,
+            propose(&subject, trusted).unwrap(),
+        )
+    }
+
+    #[test]
+    fn every_verdict_has_its_words() {
+        let expected = [
+            ("too few programmes at the same time", "too-few", None),
+            ("b.xml agrees with a.xml", "agrees", None),
+            (
+                "b.xml is 1h later than a.xml",
+                "later",
+                Some("# shift = \"-1h\""),
+            ),
+            (
+                "b.xml has the clock of Europe/Paris, and read that way it agrees with a.xml",
+                "zone",
+                Some("# zone = \"Europe/Paris\""),
+            ),
+            (
+                "a.xml has the clock of Europe/Paris, and read that way it agrees with b.xml",
+                "zone",
+                Some("# source = \"a.xml\""),
+            ),
+            (
+                "partly 1h later and partly 2h later than a.xml",
+                "mixed",
+                Some("# zone = \"Area/City\""),
+            ),
+            (
+                "b.xml is perhaps 1h30m earlier than a.xml",
+                "perhaps",
+                Some("# shift = \"+1h30m\""),
+            ),
+            (
+                "with other titles: 1 18 of 20 programmes",
+                "other-titles",
+                None,
+            ),
+            (
+                "b.xml has other programmes than a.xml",
+                "other-programmes",
+                None,
+            ),
+        ];
+        for (verdict, (says, result, rule)) in verdicts().into_iter().zip(expected) {
+            let (words, json, proposed) = told(verdict, None);
+            assert!(words.contains(says), "{says}: {words}");
+            assert!(json.contains(&format!("\"result\":\"{result}\"")), "{json}");
+            assert_eq!(proposed.contains("[[times]]"), rule.is_some(), "{proposed}");
+            assert!(!proposed.contains("\n[[times]]"), "{proposed}");
+            assert!(proposed.contains(rule.unwrap_or("")), "{proposed}");
+            assert!(proposed.contains("# to = \"1\""), "{proposed}");
+        }
+    }
+
+    #[test]
+    fn trust_makes_a_difference_certain_and_a_guess_not() {
+        for (verdict, is_certain) in verdicts()
+            .into_iter()
+            .zip([false, false, true, true, true, false, false, false, false])
+        {
+            let (.., proposed) = told(verdict.clone(), Some(0));
+            assert_eq!(
+                proposed.contains("\n[[times]]"),
+                is_certain,
+                "{verdict:?}\n{proposed}"
+            );
+        }
+    }
+
+    #[test]
+    fn long_lists_say_how_much_they_leave_out() {
+        let channels: String = (0..30)
+            .map(|at| {
+                format!("<channel id='{at}.nl'><display-name>Name {at}</display-name></channel>")
+            })
+            .collect();
+        let guides = guides(&[&channels], "", false);
+        let list: String = (0..30)
+            .map(|at| format!("#EXTINF:0 tvg-shift=\"1\",NAME-{at}\n"))
+            .collect();
+        let list = playlist::read("l", list.as_bytes()).unwrap();
+        let rules = Rules::default();
+        let options = Options {
+            zones: &[],
+            trusted: None,
+        };
+        let check = check::check(&guides, &rules, Some(&list), &options);
+        let subject = Subject {
+            guides: &guides,
+            check: &check,
+            rules: &rules,
+            playlist: Some(("l", &list)),
+        };
+        let told = |is_verbose| {
+            words(
+                &subject,
+                Style {
+                    is_quiet: false,
+                    is_verbose,
+                },
+            )
+        };
+        assert_eq!(told(false).matches("\" is ").count(), MOST_ROWS);
+        assert!(told(false).contains("and 18 more, which --verbose names"));
+        assert!(told(false).contains("the player itself moves the times of \"NAME-0\" +1h, "));
+        assert_eq!(told(true).matches("\" is ").count(), 30);
+        assert_eq!(
+            propose(&subject, None)
+                .unwrap()
+                .matches("\n[[playlist]]")
+                .count(),
+            30
+        );
+    }
+
+    #[test]
+    fn every_doubt_has_its_reason() {
+        let entry = Entry {
+            name: "X".to_owned(),
+            id: "x.NL".to_owned(),
+            other_name: String::new(),
+            shift: 0,
+        };
+        for (why, words) in [
+            (Why::Capitals, "has the tvg-id x.NL"),
+            (Why::Name, "is X.nl"),
+            (Why::Several, "more than one"),
+            (Why::Later(HOUR), "X.nl, 1h later"),
+            (Why::Country, "country"),
+            (Why::Sharper, "of its own"),
+            (Why::Identifier, "identifier alone"),
+        ] {
+            assert!(suspicion(&entry, "X.nl", why).contains(words));
         }
     }
 }

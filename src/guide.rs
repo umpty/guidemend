@@ -9,7 +9,8 @@ use crate::text::{Decoder, name as shown};
 use crate::xml::{self, MOST_TOKEN, Repairs, Stop, Token, Tokens, plain};
 
 const MOST_DEPTH: usize = 64;
-const MOST_COMMENTS: usize = 1024 * 1024;
+const MOST_COMMENTS: usize = 100;
+const MOST_COMMENT_BYTES: usize = 1024 * 1024;
 /// Places of faults that are remembered. The others are only counted.
 const PLACES: usize = 5;
 
@@ -162,6 +163,7 @@ struct Reader<'a> {
     is_guide: bool,
     has_content: bool,
     comments: usize,
+    comment_bytes: usize,
 }
 
 /// Reads a whole guide into `sink`. `file` is its name for messages.
@@ -174,6 +176,7 @@ pub fn read(file: &str, source: impl Read, sink: &mut dyn Sink) -> Result<Faults
         is_guide: false,
         has_content: false,
         comments: 0,
+        comment_bytes: 0,
     };
     let cut = loop {
         match tokens.read() {
@@ -254,8 +257,11 @@ impl Reader<'_> {
                 self.state = State::Outside;
             }
             Token::Comment(text) if !self.has_content => {
-                self.comments += text.len();
-                if self.comments <= MOST_COMMENTS && is_comment(text) {
+                self.comments += 1;
+                self.comment_bytes += text.len();
+                let is_little =
+                    self.comments <= MOST_COMMENTS && self.comment_bytes <= MOST_COMMENT_BYTES;
+                if is_little && is_comment(text) {
                     self.sink.comment(text);
                 }
             }

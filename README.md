@@ -57,7 +57,7 @@ A rule that is certain is switched on. One that is not, such as that for `One +1
 
 ### When a guide counts as wrong
 
-For every channel that two guides have, the start times and the titles are compared. A difference counts when at least 10 programmes can be compared, 8 of 10 start together once it is taken away, half of those have the same title, and no other difference fits even half as well. A channel that shows the same hour again and again proves nothing, and is left alone.
+For every channel that two guides have, the start times and the titles are compared. A difference counts when at least 10 programmes can be compared, 8 of 10 start together once it is taken away, half of those have the same title, and no other difference fits even half as well. A channel that shows the same hour again and again proves nothing, and is left alone. When at least three channels are off by the same, that also counts for the others that show too little by themselves.
 
 Which of two guides is wrong cannot be seen from that. A guide that states no zone while the other one does is the suspect. Otherwise the rule stays behind its `#` until you name the right one with `--trust second.xml`.
 

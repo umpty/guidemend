@@ -1,8 +1,8 @@
 //! Reads all guides into one index. The text of the programmes goes to a file on
 //! the disk, so that a guide of any size fits in memory.
 
-use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -13,8 +13,8 @@ use crate::guide::{self, Faults, Part, Places, Programme, Sink};
 use crate::rules::{Rules, SourceName, Times};
 use crate::time::{self, Reading, Stamp, Unread};
 
-const MOST_PROGRAMMES: usize = 10_000_000;
-const MOST_CHANNELS: usize = 1_000_000;
+const MOST_PROGRAMMES: usize = 5_000_000;
+const MOST_CHANNELS: usize = 200_000;
 const MOST_CHANNEL_BYTES: usize = 256 * 1024 * 1024;
 const LONGEST_TITLE: usize = 120;
 /// How much is read at once from programmes that follow each other.
@@ -195,7 +195,7 @@ pub fn collect<R: Read>(
 fn unused(
     rules: &Rules,
     names: &[SourceName],
-    seen: &[std::collections::HashSet<String>],
+    seen: &[HashSet<String>],
     channels: &[Channel],
 ) -> Vec<String> {
     use crate::text::name as shown;
@@ -234,8 +234,7 @@ fn unused(
             ));
         }
     }
-    let ids: std::collections::HashSet<&str> =
-        channels.iter().map(|channel| channel.id.as_str()).collect();
+    let ids: HashSet<&str> = channels.iter().map(|channel| channel.id.as_str()).collect();
     for prefer in &rules.prefer {
         if !ids.contains(prefer.channel.as_str()) {
             unused.push(format!(
@@ -376,22 +375,19 @@ impl Sink for Collector<'_> {
             known.parts = parts;
             return;
         }
-        let kinds: Vec<String> = known.parts.iter().map(|part| part.name.clone()).collect();
-        for part in parts {
-            let is_new = if part.name == "display-name" {
-                !known.names().any(|name| name == part.text.trim())
-            } else {
-                !kinds.contains(&part.name)
-            };
-            if is_new {
-                let after = known
-                    .parts
-                    .iter()
-                    .rposition(|other| other.name == part.name);
-                let at = after.map_or(known.parts.len(), |at| at + 1);
-                known.parts.insert(at, part);
-            }
-        }
+        let is_name = |part: &Part| part.name == "display-name";
+        let mut names: HashSet<String> = known.names().map(str::to_owned).collect();
+        let kinds: HashSet<String> = known.parts.iter().map(|part| part.name.clone()).collect();
+        let is_new = |part: &Part| match is_name(part) {
+            true => names.insert(part.text.trim().to_owned()),
+            false => !kinds.contains(&part.name),
+        };
+        let new: Vec<Part> = parts.into_iter().filter(is_new).collect();
+        let (own, others): (Vec<Part>, Vec<Part>) = std::mem::take(&mut known.parts)
+            .into_iter()
+            .partition(is_name);
+        let (new, more): (Vec<Part>, Vec<Part>) = new.into_iter().partition(is_name);
+        known.parts = [own, new, others, more].into_iter().flatten().collect();
     }
 
     fn programme(&mut self, programme: &Programme) -> Result<(), Failure> {
