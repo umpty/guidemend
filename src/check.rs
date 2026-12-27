@@ -192,13 +192,7 @@ fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [
             {
                 let is_twin = compared.channel != compared.reference_channel;
                 match (&compared.verdict, &proven) {
-                    (
-                        Verdict::Perhaps(..)
-                        | Verdict::Unclear(_)
-                        | Verdict::TooFew(_)
-                        | Verdict::Mixed(..),
-                        Some(proven),
-                    ) => {
+                    (verdict, Some(proven)) if !verdict.is_same_as(proven) => {
                         let found = confirm(
                             lists[&(compared.channel, compared.guide)],
                             lists[&(compared.reference_channel, reference)],
@@ -206,7 +200,7 @@ fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [
                             options.zones,
                             proven,
                         );
-                        if let Some(found) = found {
+                        if let Some(found) = found.filter(|found| found.is_better_than(verdict)) {
                             compared.verdict = found;
                         }
                     }
@@ -220,7 +214,7 @@ fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [
     }
 }
 
-/// The one explanation that nearly all channels give that can be compared.
+/// The one explanation that two of three channels give that can be compared.
 fn proven(pair: &[Compared], reference: usize) -> Option<Verdict> {
     let mut votes: Vec<(&Verdict, usize)> = Vec::new();
     let mut certain = 0;
@@ -242,7 +236,7 @@ fn proven(pair: &[Compared], reference: usize) -> Option<Verdict> {
         }
     }
     let (verdict, votes) = votes.into_iter().max_by_key(|(_, votes)| *votes)?;
-    (votes >= CHANNELS_THAT_PROVE && votes * 10 >= certain * 8).then(|| verdict.clone())
+    (votes >= CHANNELS_THAT_PROVE && votes * 3 >= certain * 2).then(|| verdict.clone())
 }
 
 fn twins(guides: &Guides, same: &HashMap<usize, usize>, compared: &[Compared]) -> Vec<Twin> {
@@ -625,6 +619,39 @@ mod tests {
             matches!(found[..], [Verdict::Later(HOUR, _), Verdict::TooFew(_)]),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn a_channel_that_repeats_itself_follows_the_others() {
+        // The same film all day, every 90 minutes and once 30 minutes later. Three
+        // hours later most of them fall together again.
+        let film = |hour: usize| -> String {
+            (0..12)
+                .map(|at| {
+                    let minute = hour * 60 + at * 90 + if at > 9 { 30 } else { 0 };
+                    let (day, minute) = (25 + minute / 1440, minute % 1440);
+                    let (hour, minute) = (minute / 60, minute % 60);
+                    format!("<programme start='202612{day}{hour:02}{minute:02} +0000' channel='z'><title>film</title></programme>")
+                })
+                .collect::<Vec<_>>()
+                .concat()
+        };
+        let all = |hour: u32| {
+            ["a", "b", "c"]
+                .map(|channel| day(channel, hour, 15))
+                .concat()
+        };
+        let alone = verdicts(&film(1), &film(4));
+        assert!(matches!(alone[..], [Verdict::Agree(_)]), "{alone:?}");
+        let found = verdicts(&(all(1) + &film(1)), &(all(4) + &film(4)));
+        assert!(
+            found.iter().all(
+                |verdict| matches!(verdict, Verdict::Later(seconds, _) if *seconds == 3 * HOUR)
+            ),
+            "{found:?}"
+        );
+        let found = verdicts(&(all(1) + &film(1)), &(all(4) + &film(1)));
+        assert!(matches!(found[3], Verdict::Agree(_)), "{found:?}");
     }
 
     #[test]

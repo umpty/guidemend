@@ -114,6 +114,17 @@ impl Verdict {
         }
     }
 
+    /// Whether it explains more of the programmes than another one, or as much as one
+    /// that is not that both guides are right.
+    pub fn is_better_than(&self, other: &Self) -> bool {
+        let (own, others) = (self.evidence(), other.evidence());
+        let (own, others) = (
+            u64::from(own.alike) * u64::from(others.compared),
+            u64::from(others.alike) * u64::from(own.compared),
+        );
+        own > others || own == others && !matches!(other, Self::Agree(_))
+    }
+
     pub fn evidence(&self) -> Evidence {
         match self {
             Self::TooFew(evidence)
