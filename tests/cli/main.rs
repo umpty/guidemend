@@ -1,9 +1,5 @@
-use std::process::Command;
+//! Runs the program the way a user does.
 
-#[test]
-fn prints_greeting() {
-    let binary = env!("CARGO_BIN_EXE_guidemend");
-    let output = Command::new(binary).output().unwrap();
-    assert!(output.status.success());
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "hello, world\n");
-}
+mod help;
+mod merge;
+mod run;
