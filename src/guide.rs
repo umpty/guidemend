@@ -237,6 +237,13 @@ impl Reader<'_> {
     }
 
     fn take_between(&mut self, line: u64, token: Token) -> Result<(), Failure> {
+        if let Token::Comment(text) = token
+            && text.contains("<programme ")
+            && !is_comment(text)
+        {
+            // Nobody can tell where such a comment was meant to end.
+            self.faults.incomplete.add(line);
+        }
         let is_outside = matches!(self.state, State::Outside);
         match token {
             Token::Start {
@@ -574,6 +581,7 @@ impl Element {
             }
             Some(name) if !GROUPS.contains(&name) => self.write(text, repairs),
             _ if text == "<" => self.write(text, repairs),
+            _ if matches!(text, "<!--" | "<![CDATA[" | "<?") => repairs.tags += 1,
             _ => self.is_damaged = true,
         }
     }
@@ -782,6 +790,11 @@ mod tests {
             ("<title>a</title></b>", "<title>a</title>"),
             ("<title lang=en>a", "<title lang=\"en\">a</title>"),
             ("<desc><![CDATA[a\u{1}<]]></desc>", "<desc>a&lt;</desc>"),
+            ("<desc>a <!-- b</desc>", "<desc>a &lt;!-- b</desc>"),
+            (
+                "<title>a</title><!-- <desc>b</desc>",
+                "<title>a</title><desc>b</desc>",
+            ),
         ] {
             let (body, faults) = body(inner);
             assert_eq!(body, expected, "{inner}");

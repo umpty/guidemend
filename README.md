@@ -38,7 +38,7 @@ names       Two.fr in first.xml is two
             "ONE FHD" is One.fr
 
 times   2 channels in first.xml state no zone, which means UTC: One.fr, Two.fr
-        2 of 3 channels compared
+        2 of 3 channels could be compared
 names   "One +1" is perhaps One.fr, 1h later
 my.m3u  0 of 3 entries have a guide
         no guide for "Radio"
@@ -53,11 +53,13 @@ guidemend propose second.xml first.xml --list my.m3u --zone Europe/Paris > fix.t
 guidemend merge second.xml first.xml --list my.m3u --rules fix.toml --output guide.xml
 ```
 
-A rule that is certain is switched on. One that is not, such as that for `One +1`, is there behind a `#` with the reason. Read the file once, and use it again for every new download. `check` with the same `--rules` then only reports what is new.
+A rule that is certain is switched on. One that is not, such as that for `One +1`, is there behind a `#` with the reason. Read the file once, and use it again for every new download. `check` with the same `--rules` then only reports what is new, and `propose --rules fix.toml` writes only the rules that are not in the file yet: add them to it.
 
 ### When a guide counts as wrong
 
-For every channel that two guides have, the start times and the titles are compared. A difference counts when at least 10 programmes can be compared, 8 of 10 start together once it is taken away, half of those have the same title, and no other difference fits even half as well. A channel that shows the same hour again and again proves nothing, and is left alone. When at least three channels are off by the same, that also counts for the others that show too little by themselves, or that repeat themselves.
+For every channel that two guides have, the start times and the titles are compared. A difference counts when at least 10 programmes can be compared, 8 of 10 start together once it is taken away, half of those have the same title, and no other difference fits even half as well. A channel that repeats itself can agree at more than one time. It is then reported as that, and never as right. When another time fits clearly better than the one in the guide, the output says so as a doubt, with exit code 0.
+
+Channels support each other. When at least three are off by the same, and no more than half as many are off by something else, that also settles the doubts about the others.
 
 Which of two guides is wrong cannot be seen from that. A guide that states no zone while the other one does is the suspect. Otherwise the rule stays behind its `#` until you name the right one with `--trust second.xml`.
 
@@ -67,11 +69,11 @@ Local time is recognized by the zone of `--zone`, or of this machine. A zone fol
 
 The first guide counts. Where it has nothing for a channel, the next one fills the hole. With `--list` only the channels of your playlist stay, under the `tvg-id` or name that they have there. The addresses in the playlist are never shown or kept.
 
-`guide.xml` is replaced in one step, so a player that reads it at that moment sees the old or the new one. With a name that ends in `.gz` it is packed.
+`guide.xml` is replaced in one step, so a player that reads it at that moment sees the old or the new one. With a name that ends in `.gz` it is packed. When no programme is left, nothing is written and the old guide stays.
 
-Times and names only change when a rule says so. This is always repaired: a raw `&` or `<`, bytes that are not in the encoding of the file, characters and names that XML does not have, tags without an end, and parts in another order than the DTD of XMLTV asks for. Everything else stays, also elements that XMLTV does not know.
+Times and names only change when a rule says so. This is always repaired: a raw `&` or `<`, bytes that are not in the encoding of the file, characters and names that XML does not have, tags without an end, and parts in another order than the DTD of XMLTV asks for. Everything else in a channel or programme stays, also elements that XMLTV does not know. Comments between the programmes do not.
 
-A programme that is not complete is left out, and the output names the line. When a download broke off, everything before that is used. The exit code is 3 then, so a script can tell.
+A programme that is not complete is left out, and the output names the line. When a download broke off, everything before that is used. The exit code is 3 then, so a script can tell. It is 3 too when a guide has no programme at all, because the next one then fills everything. A `<!--` or `<![CDATA[` without an end does not hide the programmes behind it.
 
 ## Rules
 

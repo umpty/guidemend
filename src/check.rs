@@ -101,11 +101,14 @@ pub fn check(
     compared.sort_by_key(|compared| (compared.guide, compared.channel));
     weigh_together(guides, &lists, options, &mut compared);
     let twins = twins(guides, &same, &compared);
+    let playlist_entries = playlist.map_or_else(Vec::new, |playlist| {
+        entries(&known, &twins, rules, playlist)
+    });
     Check {
         states: states(guides, &lists),
         compared,
         twins,
-        entries: playlist.map_or_else(Vec::new, |playlist| entries(&known, rules, playlist)),
+        entries: playlist_entries,
     }
 }
 
@@ -192,7 +195,7 @@ fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [
             {
                 let is_twin = compared.channel != compared.reference_channel;
                 match (&compared.verdict, &proven) {
-                    (verdict, Some(proven)) if !verdict.is_same_as(proven) => {
+                    (verdict, Some((proven, is_common))) if !verdict.is_same_as(proven) => {
                         let found = confirm(
                             lists[&(compared.channel, compared.guide)],
                             lists[&(compared.reference_channel, reference)],
@@ -200,11 +203,13 @@ fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [
                             options.zones,
                             proven,
                         );
-                        if let Some(found) = found.filter(|found| found.is_better_than(verdict)) {
+                        if let Some(found) =
+                            found.filter(|found| found.replaces(verdict, *is_common))
+                        {
                             compared.verdict = found;
                         }
                     }
-                    (Verdict::Later(seconds, evidence), None) if is_twin => {
+                    (Verdict::Later(seconds, evidence), None | Some((_, false))) if is_twin => {
                         compared.verdict = Verdict::Perhaps(*seconds, *evidence);
                     }
                     _ => {}
@@ -214,16 +219,17 @@ fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [
     }
 }
 
-/// The one explanation that two of three channels give that can be compared.
-fn proven(pair: &[Compared], reference: usize) -> Option<Verdict> {
+/// The explanation that at least three channels give and two of three among those that
+/// are off, and whether most of all channels give it, also counting those that agree.
+fn proven(pair: &[Compared], reference: usize) -> Option<(Verdict, bool)> {
     let mut votes: Vec<(&Verdict, usize)> = Vec::new();
-    let mut certain = 0;
-    for compared in pair
+    let (mut wrong, mut right) = (0, 0);
+    let own = pair
         .iter()
-        .filter(|compared| compared.reference == reference)
-    {
-        let verdict = &compared.verdict;
-        certain += usize::from(verdict.is_wrong() || matches!(verdict, Verdict::Agree(_)));
+        .filter(|compared| compared.reference == reference);
+    for verdict in own.map(|compared| &compared.verdict) {
+        wrong += usize::from(verdict.is_wrong());
+        right += usize::from(matches!(verdict, Verdict::Agree(_)));
         if !matches!(verdict, Verdict::Later(..) | Verdict::Local { .. }) {
             continue;
         }
@@ -236,7 +242,8 @@ fn proven(pair: &[Compared], reference: usize) -> Option<Verdict> {
         }
     }
     let (verdict, votes) = votes.into_iter().max_by_key(|(_, votes)| *votes)?;
-    (votes >= CHANNELS_THAT_PROVE && votes * 3 >= certain * 2).then(|| verdict.clone())
+    let is_proven = votes >= CHANNELS_THAT_PROVE && votes * 3 >= wrong * 2;
+    is_proven.then(|| (verdict.clone(), votes * 3 >= (wrong + right) * 2))
 }
 
 fn twins(guides: &Guides, same: &HashMap<usize, usize>, compared: &[Compared]) -> Vec<Twin> {
@@ -276,8 +283,39 @@ fn having(guides: &Guides) -> Vec<HashSet<usize>> {
 }
 
 /// Entries that a rule is about count as linked: the merged guide has them.
-fn entries(known: &[Known], rules: &Rules, playlist: &Playlist) -> Vec<Match> {
+fn entries(known: &[Known], twins: &[Twin], rules: &Rules, playlist: &Playlist) -> Vec<Match> {
     let index = Index::new(known);
+    // The same channels after the renames that are certain, for entries that no player
+    // finds by itself.
+    let same: HashMap<usize, usize> = twins
+        .iter()
+        .filter(|twin| twin.is_sure)
+        .map(|twin| (twin.channel, twin.known))
+        .collect();
+    let mut places: Vec<usize> = Vec::new();
+    let mut renamed: Vec<Known> = Vec::new();
+    for (at, channel) in known
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !same.contains_key(at))
+    {
+        places.push(at);
+        renamed.push(Known {
+            id: channel.id,
+            names: channel.names.clone(),
+        });
+    }
+    let place: HashMap<usize, usize> = places
+        .iter()
+        .enumerate()
+        .map(|(place, at)| (*at, place))
+        .collect();
+    for (from, to) in &same {
+        if let Some(to) = place.get(to) {
+            renamed[*to].names.extend(&known[*from].names);
+        }
+    }
+    let after_renames = Index::new(&renamed);
     let ids: HashMap<&str, usize> = known
         .iter()
         .enumerate()
@@ -294,7 +332,12 @@ fn entries(known: &[Known], rules: &Rules, playlist: &Playlist) -> Vec<Match> {
             .find_map(|name| links.get(name.as_str()));
         match by_rule.and_then(|channel| ids.get(channel)) {
             Some(channel) => Match::Linked(vec![*channel]),
-            None => index.find(entry),
+            None => match (index.find(entry), after_renames.find(entry)) {
+                (linked @ Match::Linked(_), _) => linked,
+                (_, Match::Suggested(at, why)) => Match::Suggested(places[at], why),
+                // The old identifier in other capitals is found only before the renames.
+                (found, _) => found,
+            },
         }
     };
     playlist.entries.iter().map(find).collect()
@@ -642,7 +685,7 @@ mod tests {
                 .concat()
         };
         let alone = verdicts(&film(1), &film(4));
-        assert!(matches!(alone[..], [Verdict::Agree(_)]), "{alone:?}");
+        assert!(matches!(alone[..], [Verdict::Perhaps(_, _)]), "{alone:?}");
         let found = verdicts(&(all(1) + &film(1)), &(all(4) + &film(4)));
         assert!(
             found.iter().all(

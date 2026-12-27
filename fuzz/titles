@@ -1,0 +1,18 @@
+"""Writes a guide with nearly as many programmes as are allowed, each with a long title of its own."""
+
+import sys
+
+PROGRAMMES = 4_900_000
+CHANNELS = 500
+TITLE = "\u96fb\u8996\u7bc0\u76ee\u8868" * 21
+
+out = sys.stdout.buffer
+out.write(b"<tv>")
+for first in range(0, PROGRAMMES, 1000):
+    block = (
+        f'<programme start="20261225{at // 60 % 24:02}{at % 60:02}00 +0000" channel="c{at % CHANNELS}">'
+        f"<title>{at:x}{TITLE}</title></programme>"
+        for at in range(first, first + 1000)
+    )
+    out.write("".join(block).encode())
+out.write(b"</tv>")

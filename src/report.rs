@@ -61,6 +61,9 @@ pub fn losses(source: &Source) -> Vec<String> {
             crate::text::show(reason)
         ));
     }
+    if source.programmes == 0 {
+        losses.push("has no programme that can be used".to_owned());
+    }
     if faults.incomplete.count > 0 {
         losses.push(format!(
             "left out {} {} not complete, {}",
@@ -97,6 +100,15 @@ pub fn losses(source: &Source) -> Vec<String> {
         losses.push(format!("lost {characters} that its encoding does not have"));
     }
     losses
+}
+
+/// For guides that have programmes without a title.
+pub fn untitled(source: &Source) -> String {
+    let has = if source.untitled == 1 { "has" } else { "have" };
+    format!(
+        "{} {has} no title, which XMLTV asks for",
+        count(source.untitled, "programme")
+    )
 }
 
 /// What was put right in a guide without losing anything.

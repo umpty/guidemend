@@ -17,6 +17,7 @@ const MOST_PROGRAMMES: usize = 5_000_000;
 const MOST_CHANNELS: usize = 200_000;
 const MOST_CHANNEL_BYTES: usize = 256 * 1024 * 1024;
 const LONGEST_TITLE: usize = 120;
+const MOST_TITLE_BYTES: usize = 64 * 1024 * 1024;
 /// How much is read at once from programmes that follow each other.
 const BLOCK: usize = 256 * 1024;
 
@@ -30,6 +31,8 @@ pub struct Source {
     pub unplaced: Places,
     /// The first of those starts.
     pub unplaced_example: String,
+    /// Programmes without a title, which the DTD asks for.
+    pub untitled: u64,
     /// Ends that are no time, which were left out.
     pub unread_stops: u64,
     /// Times in another notation, which are written in that of XMLTV.
@@ -95,7 +98,7 @@ pub struct Guides {
     /// The attributes of the first guide that has any.
     pub head: Vec<(String, String)>,
     pub comments: Vec<String>,
-    pub titles: Vec<String>,
+    pub titles: Titles,
     /// Elements that XMLTV does not have, by their place in the text.
     pub others: Vec<(u64, u32)>,
     pub text: Option<Text>,
@@ -103,10 +106,49 @@ pub struct Guides {
     pub unused: Vec<String>,
 }
 
+/// Titles by number, in one piece of text. Number 0 is no title.
+#[derive(Debug, Default)]
+pub struct Titles {
+    text: String,
+    ends: Vec<u32>,
+}
+
+impl Titles {
+    /// Past the limit a title keeps its number and loses its text. Equal titles are
+    /// still equal then, and only parts of each other are not seen any more.
+    pub fn add(&mut self, title: &str) -> u32 {
+        if self.text.len() + title.len() <= MOST_TITLE_BYTES {
+            self.text.push_str(title);
+        }
+        self.ends
+            .push(u32::try_from(self.text.len()).unwrap_or(u32::MAX));
+        u32::try_from(self.ends.len()).unwrap_or(0)
+    }
+
+    pub fn get(&self, number: u32) -> &str {
+        let end = |number: u32| {
+            let at = usize::try_from(number).ok()?.checked_sub(1)?;
+            usize::try_from(*self.ends.get(at)?).ok()
+        };
+        let start = number.checked_sub(1).and_then(end).unwrap_or(0);
+        end(number)
+            .and_then(|end| self.text.get(start..end))
+            .unwrap_or_default()
+    }
+}
+
+/// The programme before this one on the same channel.
+#[derive(Clone, Copy)]
+struct Last {
+    start: i64,
+    /// What the clock showed at its end, and when that was.
+    end: Option<(i64, i64)>,
+}
+
 struct Route<'a> {
     channel: u32,
     times: Option<&'a Times>,
-    last: Option<i64>,
+    last: Option<Last>,
 }
 
 struct Collector<'a> {
@@ -114,7 +156,7 @@ struct Collector<'a> {
     source: u16,
     ids: HashMap<String, u32>,
     routes: HashMap<String, Route<'a>>,
-    known_titles: HashMap<String, u32>,
+    known_titles: HashMap<u64, u32>,
     random: RandomState,
     text: Option<Spool>,
     channel_bytes: usize,
@@ -139,7 +181,7 @@ pub fn collect<R: Read>(
         source: 0,
         ids: HashMap::new(),
         routes: HashMap::new(),
-        known_titles: HashMap::from([(String::new(), 0)]),
+        known_titles: HashMap::new(),
         random: RandomState::new(),
         text,
         channel_bytes: 0,
@@ -151,7 +193,7 @@ pub fn collect<R: Read>(
             airings: Vec::new(),
             head: Vec::new(),
             comments: Vec::new(),
-            titles: vec![String::new()],
+            titles: Titles::default(),
             others: Vec::new(),
             text: None,
             unused: Vec::new(),
@@ -169,6 +211,7 @@ pub fn collect<R: Read>(
             programmes: 0,
             unplaced: Places::default(),
             unplaced_example: String::new(),
+            untitled: 0,
             unread_stops: 0,
             rewritten: 0,
             twice: 0,
@@ -194,17 +237,12 @@ pub fn collect<R: Read>(
         let order = |airing: &Airing| (airing.channel, airing.source, airing.start, airing.at);
         guides.airings.sort_unstable_by_key(order);
     }
-    guides.unused = unused(rules, names, &seen_channels, &guides.channels);
+    guides.unused = unused(rules, names, &seen_channels);
     guides.text = collector.text.map(Spool::finish).transpose()?;
     Ok(guides)
 }
 
-fn unused(
-    rules: &Rules,
-    names: &[SourceName],
-    seen: &[HashSet<String>],
-    channels: &[Channel],
-) -> Vec<String> {
+fn unused(rules: &Rules, names: &[SourceName], seen: &[HashSet<String>]) -> Vec<String> {
     use crate::text::name as shown;
     let mut unused = Vec::new();
     for name in &rules.absent {
@@ -241,11 +279,12 @@ fn unused(
             ));
         }
     }
-    let ids: HashSet<&str> = channels.iter().map(|channel| channel.id.as_str()).collect();
     for prefer in &rules.prefer {
-        if !ids.contains(prefer.channel.as_str()) {
+        let mut own = seen[prefer.source].iter();
+        if !own.any(|id| rules.renamed(prefer.source, id) == prefer.channel) {
             unused.push(format!(
-                "[[prefer]]: no guide has a channel {}",
+                "[[prefer]]: {} has no channel {}",
+                source(prefer.source),
                 shown(&prefer.channel)
             ));
         }
@@ -295,13 +334,15 @@ impl<'a> Collector<'a> {
 
     fn title(&mut self, title: &str) -> u32 {
         let title = comparable(title);
-        if let Some(known) = self.known_titles.get(&title) {
-            return *known;
+        if title.is_empty() {
+            return 0;
         }
-        let next = u32::try_from(self.guides.titles.len()).unwrap_or(0);
-        self.guides.titles.push(title.clone());
-        self.known_titles.insert(title, next);
-        next
+        let digest = self.random.hash_one(&title);
+        let titles = &mut self.guides.titles;
+        *self
+            .known_titles
+            .entry(digest)
+            .or_insert_with(|| titles.add(&title))
     }
 
     /// Applies the rules to one time, and writes it when it is not the same any more.
@@ -418,21 +459,33 @@ impl Sink for Collector<'_> {
         }
         let mut record = std::mem::take(&mut self.record);
         record.clear();
+        // The end of the programme before it tells more than its start, when this one
+        // starts at that time on the clock.
+        let last = last.map(|last| match last.end {
+            Some((clock, end)) if clock == start.stamp.clock => end,
+            _ => last.start,
+        });
         let start = self.moved(times, programme.start, start, last, &mut record);
-        self.route(programme.channel).last = Some(start.instant());
         record.push('\n');
         let mut stop = None;
+        let mut end = None;
         if let Some(written) = programme.stop.filter(|stop| !stop.trim_ascii().is_empty()) {
             if let Some(read) = read_time(written, times) {
-                let after = Some(start.instant());
-                stop = Some(
-                    self.moved(times, written, read, after, &mut record)
-                        .instant(),
-                );
+                let after = Some(start.instant() + 1);
+                let instant = self
+                    .moved(times, written, read, after, &mut record)
+                    .instant();
+                stop = Some(instant);
+                end = Some((read.stamp.clock, instant));
             } else {
                 self.source().unread_stops += 1;
             }
         }
+        self.route(programme.channel).last = Some(Last {
+            start: start.instant(),
+            end,
+        });
+        self.source().untitled += u64::from(programme.titles.is_empty());
         for other in [programme.pdc_start, programme.vps_start] {
             record.push('\n');
             let Some(written) = other else { continue };
@@ -507,7 +560,7 @@ struct Spool {
 
 impl Spool {
     fn new(directory: &Path) -> Result<Self, Failure> {
-        let file = tempfile::tempfile_in(directory).map_err(|error| spool_failure(&error))?;
+        let file = crate::output::unnamed(directory).map_err(|error| spool_failure(&error))?;
         Ok(Self {
             file: BufWriter::with_capacity(BLOCK, file),
             length: 0,
@@ -782,6 +835,16 @@ pub mod tests {
             false,
         );
         assert_eq!(found.airings[0].titles[0], found.airings[1].titles[0]);
-        assert_eq!(found.titles, ["", "ab", "c"]);
+        assert_eq!(
+            [0, 1, 2, 3].map(|at| found.titles.get(at)),
+            ["", "ab", "c", ""]
+        );
+        let mut titles = Titles::default();
+        let long = "x".repeat(MOST_TITLE_BYTES / 2 + 1);
+        assert_eq!(
+            [titles.add(&long), titles.add(&long), titles.add("y")],
+            [1, 2, 3]
+        );
+        assert_eq!([1, 2, 3].map(|at| titles.get(at).len()), [long.len(), 0, 1]);
     }
 }

@@ -51,8 +51,10 @@ A second guide shows whether the times are right. For each channel that both hav
 the start times and titles are compared. A difference counts when at least 10
 programmes can be compared, 8 of 10 start together once it is taken away, half of
 those have the same title, and no other difference fits even half as well. When
-three channels are off by the same, 3 programmes are enough for the others. Which
-of the two guides is wrong cannot be seen from that. --trust names the right one.
+three channels are off by the same, that settles the doubts about the others. A
+channel that repeats itself and fits at more than one time is reported as that.
+Which of the two guides is wrong cannot be seen from all this. --trust names the
+right one.
 
 A guide in local time is found when its clock is that of --zone, or without it of
 the time zone of this machine.
@@ -65,8 +67,8 @@ With --rules the guides are checked as merge would read them.
                        without_zone, overlaps, overlapping, gaps, without_end,
                        reversed, repeated
   times                for each channel in two guides: guide, channel, reference,
-                       reference_channel, result (agrees, later, zone, mixed,
-                       perhaps, too-few, other-titles or other-programmes),
+                       reference_channel, result (agrees, repeats, later, zone,
+                       mixed, perhaps, too-few, other-titles or other-programmes),
                        minutes_later, zone, zone_of, compared, together, alike
   names                channels with another identifier in an earlier guide: guide,
                        channel, is, sure
@@ -77,7 +79,8 @@ With --rules the guides are checked as merge would read them.
 const PROPOSE_HELP: &str = "\
 Writes a rules file for merge, made from what check finds. A rule that is certain
 is switched on. One that is not is there behind a #, with the reason: remove the #
-when you know that it is right. Rules in --rules are not written again.";
+when you know that it is right. With --rules only those are written that are not in
+that file yet: add them to it.";
 
 const MERGE_HELP: &str = "\
 The first guide counts. Where it has nothing for a channel, the next one fills
@@ -85,7 +88,8 @@ the hole. Two guides mean the same channel when it has the same identifier.
 
 Only what the rules say is changed in times and names. What makes a file
 unreadable is always repaired: raw &, a wrong encoding, tags without an end.
-Programmes that are not complete are left out and named, with exit code 3.
+Programmes that are not complete are left out and named, with exit code 3. A guide
+without any programme is named with that code too.
 
 --list keeps the channels that a playlist has: those with its tvg-id, or
 otherwise with its name. A tvg-shift in the playlist is left to the player.
@@ -543,11 +547,17 @@ fn run_merge(merge: &Merge) -> Result<ExitCode, Failure> {
     let mut targets = merge::targets(&guides, &given.rules, given.playlist.as_ref())?;
     let selection = merge::select(&guides, &given.rules, &targets.all);
     let is_empty = selection.of_channel.iter().all(Vec::is_empty);
-    if is_empty && !guides.airings.is_empty() {
-        return Err(Failure::Failed(
-            "none of the guides has a programme for a channel of the playlist, so nothing was written"
-                .to_owned(),
-        ));
+    if is_empty {
+        let what = if guides.airings.is_empty() {
+            "none of the guides has a programme that can be used"
+        } else {
+            "none of the guides has a programme for a channel of the playlist"
+        };
+        guides.unused.append(&mut targets.unused);
+        for missing in faults(reading, &guides).1 {
+            complain(&missing);
+        }
+        return Err(Failure::Failed(format!("{what}, so nothing was written")));
     }
     let mut fill = |out: &mut dyn Write, name: &str| {
         merge::write(
@@ -611,6 +621,9 @@ fn report_merge(
         );
         for taken in &summary.guides {
             table.row(&taken.guide, words_of(taken));
+        }
+        for source in guides.sources.iter().filter(|source| source.untitled > 0) {
+            table.row(&report::guide(source), report::untitled(source));
         }
         if let (Some(path), Some(list)) = (&reading.list, &given.playlist) {
             let name = shown(&path.to_string_lossy());
