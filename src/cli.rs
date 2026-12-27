@@ -88,7 +88,7 @@ unreadable is always repaired: raw &, a wrong encoding, tags without an end.
 Programmes that are not complete are left out and named, with exit code 3.
 
 --list keeps the channels that a playlist has: those with its tvg-id, or
-otherwise with its name.
+otherwise with its name. A tvg-shift in the playlist is left to the player.
 
 The rules file is TOML. Every part of it can be left out:
 

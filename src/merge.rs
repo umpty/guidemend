@@ -90,6 +90,13 @@ pub fn targets(
             Some(at) => {
                 used.insert(*at);
                 let link = &rules.playlist[*at];
+                if link.shift != 0 && entry.shift != 0 {
+                    found.unused.push(format!(
+                        "[[playlist]] for {}: the playlist has a tvg-shift for it too, so a player \
+                         that reads that moves it twice",
+                        quote(&link.entry)
+                    ));
+                }
                 if let Some(channel) = ids.get(link.channel.as_str()) {
                     vec![linked(entry, link, *channel)]
                 } else {
@@ -685,6 +692,17 @@ mod tests {
         let (xml, _, targets) = merge(&[&guide], "", Some(list));
         assert_eq!(lines(&xml), ["Two.nl 1000-1100 2"]);
         assert_eq!(targets.without.len(), 4);
+    }
+
+    #[test]
+    fn warns_when_a_channel_would_be_moved_twice() {
+        let guide = programme("a", "1000", "1100", "x");
+        let rules = "[[playlist]]\nentry = 'One'\nchannel = 'a'\nshift = '1h'";
+        for (shift, warnings) in [("", 0), (" tvg-shift=\"1\"", 1)] {
+            let list = format!("#EXTINF:0{shift},One");
+            let (.., targets) = merge(&[&guide], rules, Some(&list));
+            assert_eq!(targets.unused.len(), warnings, "{:?}", targets.unused);
+        }
     }
 
     #[test]
