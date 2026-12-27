@@ -81,7 +81,8 @@ pub struct Airing {
 /// Where the text of the programmes goes.
 #[derive(Debug, Clone, Copy)]
 pub enum Keep<'a> {
-    /// Nowhere: only times and titles are wanted.
+    /// Nowhere: only times and titles are wanted. The programmes are then in the order
+    /// of channel, guide and time.
     Titles,
     /// To a file in this directory, which has no name and is gone at the end.
     Text(&'a Path),
@@ -187,6 +188,11 @@ pub fn collect<R: Read>(
         seen_channels.push(std::mem::take(&mut collector.routes).into_keys().collect());
     }
     let mut guides = collector.guides;
+    if matches!(keep, Keep::Titles) {
+        // Each channel of each guide is then one piece, in the order of time.
+        let order = |airing: &Airing| (airing.channel, airing.source, airing.start, airing.at);
+        guides.airings.sort_unstable_by_key(order);
+    }
     guides.unused = unused(rules, names, &seen_channels, &guides.channels);
     guides.text = collector.text.map(Spool::finish).transpose()?;
     Ok(guides)

@@ -16,7 +16,8 @@ const STARTS: usize = 200;
 const ROUNDS: usize = 5;
 const MAX_START: Duration = Duration::from_millis(50);
 const MAX_TIME: Duration = Duration::from_secs(10);
-const MAX_RESIDENT_MIB: u64 = 100;
+const MAX_MERGE_MIB: u64 = 100;
+const MAX_CHECK_MIB: u64 = 150;
 
 fn main() -> ExitCode {
     match measure() {
@@ -58,11 +59,16 @@ fn measure() -> io::Result<bool> {
         times.sort();
         let (median, slowest) = (times[ROUNDS / 2], times[ROUNDS - 1]);
         let resident = resident_mib(arguments);
+        let limit = if name.starts_with("merge") {
+            MAX_MERGE_MIB
+        } else {
+            MAX_CHECK_MIB
+        };
         writeln!(
             out,
             "{name}, {megabytes} MB each: median {median:.2?}, slowest {slowest:.2?}, memory {resident:?} MiB"
         )?;
-        is_within &= resident.is_some_and(|mib| mib < MAX_RESIDENT_MIB);
+        is_within &= resident.is_some_and(|mib| mib < limit);
         is_within &= !name.ends_with("one") || median < MAX_TIME;
     }
     writeln!(

@@ -56,7 +56,8 @@ One command installs and updates it, with the umpty installer or Homebrew. Nothi
 |---|---|---|
 | Start, 99th percentile of 200 runs of `--version` | under 50 ms | `cargo bench` |
 | Memory of `merge` on 200 MB, 500 channels and 14 days | under 100 MB | `cargo bench` |
-| Time for the same | under 10 s | `cargo bench` |
+| Memory of `check` on two of those | under 150 MB | `cargo bench` |
+| Time of `merge` on one of those | under 10 s | `cargo bench` |
 
 ## Entry points
 

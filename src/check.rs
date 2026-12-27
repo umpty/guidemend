@@ -75,8 +75,9 @@ pub struct Options<'a> {
     pub trusted: Option<usize>,
 }
 
-/// The programmes by channel and guide, each list in the order of time.
-type Lists = HashMap<(usize, usize), Vec<Airing>>;
+/// The programmes by channel and guide, each list in the order of time, as
+/// [`Keep::Titles`](crate::collect::Keep::Titles) leaves them.
+type Lists<'a> = HashMap<(usize, usize), &'a [Airing]>;
 
 pub fn check(
     guides: &Guides,
@@ -85,12 +86,11 @@ pub fn check(
     options: &Options,
 ) -> Check {
     let mut lists = Lists::new();
-    for airing in &guides.airings {
-        let key = (airing.channel as usize, usize::from(airing.source));
-        lists.entry(key).or_default().push(*airing);
-    }
-    for list in lists.values_mut() {
-        list.sort_by_key(|airing| (airing.start, airing.at));
+    let is_same =
+        |one: &Airing, other: &Airing| (one.channel, one.source) == (other.channel, other.source);
+    for list in guides.airings.chunk_by(is_same) {
+        let key = (list[0].channel as usize, usize::from(list[0].source));
+        lists.insert(key, list);
     }
     let known = merge::known(&guides.channels);
     // The guide that is trusted is the reference, and otherwise the first one.
@@ -158,8 +158,8 @@ fn compare_all(
         };
         for guide in others {
             let verdict = compare(
-                &lists[&(channel, guide)],
-                &lists[&(reference_channel, reference)],
+                lists[&(channel, guide)],
+                lists[&(reference_channel, reference)],
                 &guides.titles,
                 options.zones,
                 sides,
@@ -200,8 +200,8 @@ fn weigh_together(guides: &Guides, lists: &Lists, options: &Options, all: &mut [
                         Some(proven),
                     ) => {
                         let found = confirm(
-                            &lists[&(compared.channel, compared.guide)],
-                            &lists[&(compared.reference_channel, reference)],
+                            lists[&(compared.channel, compared.guide)],
+                            lists[&(compared.reference_channel, reference)],
                             &guides.titles,
                             options.zones,
                             proven,
