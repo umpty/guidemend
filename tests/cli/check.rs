@@ -434,3 +434,36 @@ fn one_round_of_rules_settles_other_names_and_the_playlist() {
         merged.err
     );
 }
+
+/// Most titles come eight times in a row, so an hour off more than half still fit.
+#[test]
+fn a_channel_an_hour_off_never_agrees() {
+    let guide = |later: u32| {
+        let programmes: String = (0..40)
+            .map(|at| {
+                let title = if at / 8 % 5 == 0 { at } else { at / 8 + 100 };
+                let start = clock(at * 30 + later, " +0000");
+                format!("<programme start=\"{start}\" channel=\"a\"><title>show {title}x</title></programme>")
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        named(&[("a", "A")], &programmes)
+    };
+    let place = Place::new(&[
+        ("1.xml", guide(0).as_bytes()),
+        ("2.xml", guide(60).as_bytes()),
+        ("3.xml", guide(0).as_bytes()),
+    ]);
+    let answer = place.run(&["check", "1.xml", "2.xml"]);
+    assert!(
+        answer.out.contains("2.xml is perhaps 1h later than 1.xml"),
+        "{}",
+        answer.out
+    );
+    let answer = place.run(&["check", "1.xml", "3.xml"]);
+    assert!(
+        answer.out.contains("3.xml agrees with 1.xml"),
+        "{}",
+        answer.out
+    );
+}
