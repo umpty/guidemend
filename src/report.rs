@@ -81,6 +81,17 @@ pub fn losses(source: &Source) -> Vec<String> {
             lines(&source.unplaced)
         ));
     }
+    if faults.has_entities && faults.repairs.unknown > 0 {
+        losses.push(format!(
+            "defines entities, which are not resolved: {} of them {} there by name",
+            grouped(faults.repairs.unknown),
+            if faults.repairs.unknown == 1 {
+                "is"
+            } else {
+                "are"
+            }
+        ));
+    }
     if faults.unreadable > 0 {
         let characters = count(faults.unreadable, "character");
         losses.push(format!("lost {characters} that its encoding does not have"));

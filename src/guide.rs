@@ -115,6 +115,8 @@ pub struct Faults {
     pub stray: u64,
     /// Characters that could not be read in the encoding of the file.
     pub unreadable: u64,
+    /// The file defines entities of its own, which are not resolved.
+    pub has_entities: bool,
     /// Channels and programmes that were not complete and were left out.
     pub incomplete: Places,
     /// The line where the file breaks off, and why.
@@ -265,6 +267,7 @@ impl Reader<'_> {
                     self.sink.comment(text);
                 }
             }
+            Token::Doctype(text) => self.faults.has_entities |= text.contains("<!ENTITY"),
             _ if is_outside => {}
             Token::Start {
                 name,
@@ -292,7 +295,7 @@ impl Reader<'_> {
             }
             Token::Text(text) if text.trim_ascii().is_empty() => {}
             Token::Text(_) | Token::CData(_) | Token::End(_) => self.faults.stray += 1,
-            Token::Comment(_) | Token::Instruction(_) | Token::Doctype | Token::Unfinished => {}
+            Token::Comment(_) | Token::Instruction(_) | Token::Unfinished => {}
         }
         Ok(())
     }
@@ -478,7 +481,7 @@ impl Element {
                 }
             }
             Token::Broken(text) => self.broken(text, repairs),
-            Token::Instruction(_) | Token::Doctype | Token::Unfinished => {}
+            Token::Instruction(_) | Token::Doctype(_) | Token::Unfinished => {}
         }
         if self.body.len() > MOST_TOKEN {
             self.is_damaged = true;

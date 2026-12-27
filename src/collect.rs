@@ -177,8 +177,9 @@ pub fn collect<R: Read>(
         let faults = guide::read(&name.given, open(at)?, &mut collector)?;
         if collector.is_full {
             return Err(Failure::Failed(format!(
-                "{} has more channels than can be read",
-                crate::text::name(&name.given)
+                "{}: the guides have more than {} channels, or too much is said about them",
+                crate::text::name(&name.given),
+                crate::report::grouped(MOST_CHANNELS as u64)
             )));
         }
         let source = collector.source();
@@ -411,7 +412,7 @@ impl Sink for Collector<'_> {
             return Ok(());
         };
         if self.guides.airings.len() >= MOST_PROGRAMMES {
-            let most = MOST_PROGRAMMES;
+            let most = crate::report::grouped(MOST_PROGRAMMES as u64);
             return Err(Failure::Failed(format!(
                 "the guides have more than {most} programmes"
             )));

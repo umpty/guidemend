@@ -29,7 +29,8 @@ pub enum Token<'a> {
     End(&'a str),
     Comment(&'a str),
     Instruction(&'a str),
-    Doctype,
+    /// The declaration of the document type, with what it defines itself.
+    Doctype(&'a str),
     /// A `<` that starts no tag, or a tag that has no end before the next one.
     Broken(&'a str),
     /// What the file ends in the middle of.
@@ -212,7 +213,7 @@ fn token(shape: Shape, text: &str) -> Token<'_> {
         Shape::CData => Token::CData(inner(9, 3)),
         Shape::Comment => Token::Comment(inner(4, 3)),
         Shape::Instruction => Token::Instruction(inner(2, 2)),
-        Shape::Doctype => Token::Doctype,
+        Shape::Doctype => Token::Doctype(text),
         Shape::Broken => Token::Broken(text),
         Shape::Unfinished => Token::Unfinished,
         Shape::End => match inner(2, 1).trim_end() {
@@ -545,7 +546,7 @@ mod tests {
             all(source),
             [
                 "Instruction(\"xml\")",
-                "Doctype",
+                "Doctype(\"<!DOCTYPE tv [<!ENTITY a '>'> <!-- ' --> <?x ' ?>]>\")",
                 "Start { name: \"tv\", attributes: \" a=\\\"x>y\\\"\", is_empty: false }",
                 "Start { name: \"b\", attributes: \"\", is_empty: true }",
                 "CData(\"<c>\")",
