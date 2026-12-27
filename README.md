@@ -4,8 +4,6 @@
 
 Merges TV guides in XMLTV format and repairs their times and channel names.
 
-Not released yet.
-
 ## Install and update
 
 Linux and macOS:
