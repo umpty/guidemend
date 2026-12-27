@@ -707,6 +707,28 @@ mod tests {
         }
     }
 
+    /// Reading the same text again at every mark would take hours here.
+    #[test]
+    fn many_marks_are_read_in_one_go() {
+        let comment = format!("<!--{}-->", "x".repeat(4 << 20));
+        for mark in [
+            "<![CDATA[",
+            "<!--",
+            "<?",
+            "<?x",
+            "<![CDATA[</programme",
+            "<!--</programme",
+        ] {
+            let source = comment.clone() + &mark.repeat((2 << 20) / mark.len());
+            let mut tokens = Tokens::new(source.as_bytes());
+            let mut count = 0;
+            while tokens.read().unwrap().is_some() {
+                count += 1;
+            }
+            assert!(count > 100_000, "{mark} {count}");
+        }
+    }
+
     #[test]
     fn counts_lines() {
         let mut tokens = Tokens::new("<a>\n\n<b\n/>\n<c/>".as_bytes());

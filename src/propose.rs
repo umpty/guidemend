@@ -264,10 +264,10 @@ impl Writer<'_> {
                         &this,
                     ),
                 };
-                let states_offset = !self.subject.check.states[guide]
+                let states_offset = self.subject.check.states[guide]
                     .without_zone
                     .binary_search(&channel)
-                    .is_ok();
+                    .is_err();
                 let is_unsure = states_offset && !is_trusted;
                 let mut reason = format!(
                     "{own} has the clock of {zone}, and read that way it agrees with {other}"

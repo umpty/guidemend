@@ -467,3 +467,37 @@ fn a_channel_an_hour_off_never_agrees() {
         answer.out
     );
 }
+
+#[test]
+fn a_rule_with_a_password_says_so() {
+    let id = "http://tv.example/get?user=me&amp;password=hush";
+    let programmes = |id: &str| evening(id, "x", |at| clock(at, " +0000"));
+    let one = named(&[("a", "Name")], &programmes("a"));
+    let two = named(&[(id, "NAME HD")], &programmes(id));
+    let place = Place::new(&[("a.xml", one.as_bytes()), ("b.xml", two.as_bytes())]);
+    let rules = place.run(&["propose", "a.xml", "b.xml"]).out;
+    assert!(rules.contains("# This holds an address or a password. Think of that before you share the file.\n[[rename]]"), "{rules}");
+    assert!(
+        !place
+            .run(&["propose", "a.xml", "a.xml.x"])
+            .out
+            .contains("password")
+    );
+}
+
+#[test]
+fn programmes_inside_a_comment_are_told() {
+    let guide = "<tv><!-- <programme start='202612251000' channel='a'/><programme start='202612251100' channel='a'/> -->\
+        <programme start='202612251000' channel='a'><title>x</title><!-- c --></programme></tv>";
+    let place = Place::new(&[("a.xml", guide.as_bytes())]);
+    for command in ["merge", "check"] {
+        let answer = place.run(&[command, "a.xml"]);
+        assert_eq!(answer.code, Some(0));
+        assert!((answer.out + &answer.err).contains("2 programmes are inside a comment"));
+    }
+    let json = place.run(&["check", "a.xml", "--json"]).out;
+    assert!(
+        json.contains("\"notes\":[\"a.xml: 2 programmes are inside a comment\"]"),
+        "{json}"
+    );
+}

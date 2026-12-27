@@ -71,7 +71,7 @@ The first guide counts. Where it has nothing for a channel, the next one fills t
 
 `guide.xml` is replaced in one step, so a player that reads it at that moment sees the old or the new one. With a name that ends in `.gz` it is packed. When no programme is left, nothing is written and the old guide stays.
 
-Times and names only change when a rule says so. This is always repaired: a raw `&` or `<`, bytes that are not in the encoding of the file, characters and names that XML does not have, tags without an end, and parts in another order than the DTD of XMLTV asks for. Everything else in a channel or programme stays, also elements that XMLTV does not know. Comments between the programmes do not.
+Times and names only change when a rule says so. This is always repaired: a raw `&` or `<`, bytes that are not in the encoding of the file, characters and names that XML does not have, tags without an end, and parts in another order than the DTD of XMLTV asks for. Everything else in a channel or programme stays, also elements that XMLTV does not know. Comments between the programmes do not, and the output counts the programmes that stand in a comment.
 
 A programme that is not complete is left out, and the output names the line. When a download broke off, everything before that is used. The exit code is 3 then, so a script can tell. It is 3 too when a guide has no programme at all, because the next one then fills everything. A `<!--` or `<![CDATA[` without an end does not hide the programmes behind it.
 
@@ -106,11 +106,11 @@ channel = "One.fr"
 shift = "1h"
 ```
 
-`guidemend help merge` describes each of them. A word that is not known is refused, because a rule that is skipped in silence gives wrong times.
+`guidemend help merge` describes each of them. A word that is not known is refused, because a rule that is skipped in silence gives wrong times. The rules hold the identifiers of channels as they are: `propose` marks one that is an address or has a password, so look for that before you share the file.
 
 ## Speed
 
-A guide of 225 MB with 500 channels and 14 days is merged in 1.9 s with 27 MB of memory, and two of them are compared in 1.8 s with 81 MB, on a Linux worker of GitHub. Median of five runs, by `cargo bench`.
+A guide of 225 MB with 500 channels and 14 days is merged in about 2 s with 27 MB of memory. Comparing two of them takes 1.6 to 3.1 s and 55 MB. Both are medians of five runs of `cargo bench` on Linux workers of GitHub, which differ that much from one to the next.
 
 ## Limits
 
