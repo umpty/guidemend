@@ -8,6 +8,25 @@ license = "MIT"
 repository = "https://github.com/umpty/guidemend"
 
 [dependencies]
+clap = { version = "4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "wrap_help"] }
+clap_complete = "4.6.12"
+clap_mangen = "0.3.4"
+encoding_rs = "0.8.35"
+flate2 = "1.1.5"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+memchr = "2.8.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+toml = "1.0.0"
+
+[target."cfg(unix)".dependencies]
+signal-hook = "0.4.6"
+
+[dev-dependencies]
+proptest = "1.12.0"
+quick-xml = "0.42.0"
 
 [lints.rust]
 unsafe_code = "deny"
