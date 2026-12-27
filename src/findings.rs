@@ -739,15 +739,17 @@ mod tests {
 
     #[test]
     fn long_lists_say_how_much_they_leave_out() {
-        let channels: String = (0..30)
+        let channels = (0..30)
             .map(|at| {
                 format!("<channel id='{at}.nl'><display-name>Name {at}</display-name></channel>")
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         let guides = guides(&[&channels], "", false);
-        let list: String = (0..30)
+        let list = (0..30)
             .map(|at| format!("#EXTINF:0 tvg-shift=\"1\",NAME-{at}\n"))
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         let list = playlist::read("l", list.as_bytes()).unwrap();
         let rules = Rules::default();
         let options = Options {

@@ -420,6 +420,8 @@ impl Check {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write;
+
     use super::*;
     use crate::collect::tests::guides;
     use crate::names::Why;
@@ -583,7 +585,8 @@ mod tests {
         let mut xml = String::new();
         for at in 0..count {
             let start = format!("{:02}{:02}", minute / 60, minute % 60);
-            xml += &format!(
+            _ = write!(
+                xml,
                 "<programme start='20261225{start} +0000' channel='{channel}'><title>{} {at}</title></programme>",
                 &channel[..1]
             );

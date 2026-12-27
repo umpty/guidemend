@@ -1,0 +1,44 @@
+name: proof
+
+on:
+  pull_request:
+    paths: [src/**, fuzz/**, benches/**, Cargo.lock, .github/workflows/proof.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [guide, text]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install --locked cargo-fuzz
+      - run: mkdir -p fuzz/corpus/"$TARGET" && cargo +nightly fuzz run "$TARGET" fuzz/corpus/"$TARGET" fuzz/seeds/"$TARGET" -- -dict=fuzz/words -max_len=6000 -max_total_time=1200
+        env:
+          TARGET: ${{ matrix.target }}
+          TMPDIR: /dev/shm
+      - if: ${{ failure() }}
+        run: for file in fuzz/artifacts/*/*; do echo "$file"; base64 "$file"; done
+  budgets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo bench

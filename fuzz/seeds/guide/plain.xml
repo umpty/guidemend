@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE tv SYSTEM "xmltv.dtd">
+<tv source-info-name="Test">
+  <channel id="one.example"><display-name lang="en">One</display-name><icon src="a.png"/></channel>
+  <programme start="20261024120000 +0000" stop="20261024123000 +0000" channel="one.example" clumpidx="0/2">
+    <title lang="en">Show</title><desc>Tom &amp; Jerry</desc>
+    <credits><actor role="A">B</actor></credits><category>film</category><new/>
+  </programme>
+</tv>

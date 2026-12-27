@@ -649,9 +649,10 @@ mod tests {
             read("a=1 b a='2'"),
             Some(vec![("a", "1".into()), ("b", String::new())])
         );
-        let many: String = (0..=MOST_ATTRIBUTES)
+        let many = (0..=MOST_ATTRIBUTES)
             .map(|at| format!(" a{at}='1'"))
-            .collect();
+            .collect::<Vec<_>>()
+            .concat();
         assert_eq!(read(&many), None);
         assert_eq!(read("=1"), None);
         assert_eq!(read("a='1"), None);

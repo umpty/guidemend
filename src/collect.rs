@@ -378,9 +378,12 @@ impl Sink for Collector<'_> {
         let is_name = |part: &Part| part.name == "display-name";
         let mut names: HashSet<String> = known.names().map(str::to_owned).collect();
         let kinds: HashSet<String> = known.parts.iter().map(|part| part.name.clone()).collect();
-        let is_new = |part: &Part| match is_name(part) {
-            true => names.insert(part.text.trim().to_owned()),
-            false => !kinds.contains(&part.name),
+        let is_new = |part: &Part| {
+            if is_name(part) {
+                names.insert(part.text.trim().to_owned())
+            } else {
+                !kinds.contains(&part.name)
+            }
         };
         let new: Vec<Part> = parts.into_iter().filter(is_new).collect();
         let (own, others): (Vec<Part>, Vec<Part>) = std::mem::take(&mut known.parts)

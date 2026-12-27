@@ -14,6 +14,10 @@ runs the lint, tests and audit of CI. `make fmt` formats. A change is ready when
 - make
 - `make setup` installs the remaining tools
 
+## Proof
+
+`cargo bench` measures the budgets in `docs/brief.md`. The workflow `proof` does that on a worker too, and fuzzes the readers for twenty minutes each. With a nightly toolchain and `cargo-fuzz` the same runs on your own machine: `cargo +nightly fuzz run guide fuzz/corpus/guide fuzz/seeds/guide -- -dict=fuzz/words`, after `mkdir -p fuzz/corpus/guide`. What it proves is in `fuzz/fuzz_targets`: whatever comes in, a strict parser reads what goes out, and merging that again changes nothing.
+
 ## Deviations
 
 - An unknown word in the rules file is an error, where the handbook asks for a warning about unknown settings. A rule that is skipped gives a guide with wrong times, and nobody reads a warning in the log of a timer.
