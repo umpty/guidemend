@@ -108,7 +108,7 @@ shift = "1h"
 
 ## Speed
 
-A guide of 225 MB with 500 channels and 14 days is merged in about 2 s with 27 MB of memory. Comparing two of them takes 1.6 to 3.1 s and 55 MB. Both are medians of five runs of `cargo bench` on Linux workers of GitHub, which differ that much from one to the next.
+A guide of 225 MB with 500 channels and 14 days is merged in a few seconds and needs about 60 MB of memory.
 
 ## Limits
 
